@@ -6,8 +6,9 @@
 // app/auth objects they pass in come from the same SDK copy.
 
 import {
-  getFirestore, doc, getDoc, setDoc, collection, query, where, getDocs, limit, runTransaction
+  getFirestore, doc, getDoc, setDoc, updateDoc, collection, query, where, getDocs, limit, runTransaction
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+import { syncLeaderboards } from "/m/auth/leaderboards.js?v=1";
 
 export const USERNAME_MAX = 20;
 
@@ -24,15 +25,24 @@ export async function findUsername(app, uid) {
   return (await getProfile(app, uid)).username;
 }
 
-// { username, useGooglePhoto } from the user's record. username is null if
-// they haven't chosen one; useGooglePhoto is false unless they turned it on.
+// { username, useGooglePhoto, uploadedPhotoURL } from the user's record.
+// username is null if they haven't chosen one; useGooglePhoto is false unless
+// they turned it on; uploadedPhotoURL is the picture they uploaded ("" for
+// none), kept so it comes back when they stop using their Google photo;
+// originalPhotoURL is the full-size image it was cropped from ("" if none), so
+// they can crop it again without uploading it again.
 export async function getProfile(app, uid) {
   const db = getFirestore(app);
   const snap = await getDoc(doc(db, "usernames", uid));
   if (snap.exists()) {
     const data = snap.data();
     if (typeof data.username === "string" && data.username.trim()) {
-      return { username: data.username, useGooglePhoto: data.useGooglePhoto === true };
+      return {
+        username: data.username,
+        useGooglePhoto: data.useGooglePhoto === true,
+        uploadedPhotoURL: typeof data.uploadedPhotoURL === "string" ? data.uploadedPhotoURL : "",
+        originalPhotoURL: typeof data.originalPhotoURL === "string" ? data.originalPhotoURL : ""
+      };
     }
   }
 
@@ -43,7 +53,19 @@ export async function getProfile(app, uid) {
     const n = d.data().username;
     if (typeof n === "string" && n.trim()) legacyName = n;
   });
-  return { username: legacyName, useGooglePhoto: false };
+  return { username: legacyName, useGooglePhoto: false, uploadedPhotoURL: "", originalPhotoURL: "" };
+}
+
+// Saves the picture the person uploaded ("" for none) in usernames/{uid}, so
+// it can be put back after they stop using their Google photo, and the
+// full-size image it was cropped from. Older accounts without a
+// usernames/{uid} record can't save them: never throws.
+export async function setUploadedPhoto(app, uid, url, originalUrl) {
+  try {
+    await updateDoc(doc(getFirestore(app), "usernames", uid), { uploadedPhotoURL: url || "", originalPhotoURL: originalUrl || "" });
+  } catch (e) {
+    console.warn("Could not save the uploaded picture.", e);
+  }
 }
 
 // Saves whether a Google user's Google photo is their profile picture.
@@ -56,6 +78,29 @@ export async function setUseGooglePhoto(app, user, username, useGooglePhoto) {
     usernameLower: username.toLowerCase(),
     useGooglePhoto: !!useGooglePhoto
   }, { merge: true });
+}
+
+// Copies the person's profile picture (user.photoURL, or "" for none) to
+// photoURL in their public usernames/{uid} record, so leaderboards can show
+// it. A Google photo only counts if they chose it (useGooglePhoto). Does
+// nothing for older accounts without a usernames/{uid} record, and never
+// throws: a missing picture on a leaderboard isn't worth an error.
+export async function publishProfilePhoto(app, user, useGooglePhoto = false) {
+  if (!user || user.isAnonymous) return;
+  try {
+    const google = user.providerData.find((p) => p.providerId === "google.com");
+    let photo = user.photoURL || "";
+    if (google && photo === google.photoURL && !useGooglePhoto) photo = "";
+    if (!/^https:\/\/[^\s"<>]+$/.test(photo) || photo.length > 2048) photo = "";
+    const db = getFirestore(app);
+    const ref = doc(db, "usernames", user.uid);
+    const snap = await getDoc(ref);
+    if (!snap.exists() || (snap.data().photoURL || "") === photo) return;
+    await updateDoc(ref, { photoURL: photo });
+    await syncLeaderboards(user);
+  } catch (e) {
+    console.warn("Could not publish the profile picture.", e);
+  }
 }
 
 // Saves the username for this user. Throws an error with code
@@ -83,4 +128,5 @@ export async function claimUsername(app, user, username) {
       usernameLower: lowercaseUsername
     }, { merge: true });
   });
+  await syncLeaderboards(user);   // show the new name there too
 }

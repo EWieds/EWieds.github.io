@@ -6,8 +6,22 @@
 - The repo moved to `https://github.com/CARZZYAPPS/carzzyapps.git`. If `origin` still points to the old `carzzyapps.github.io` URL, update it: `git remote set-url origin https://github.com/CARZZYAPPS/carzzyapps.git`.
 
 ## Shared auth scripts
-- Pages import `/auth/google.js`, `/auth/username.js` and `/auth/password-rules.js` with a version tag (e.g. `/auth/google.js?v=2`) so browsers don't use a stale cached copy. When you change one of these files, bump the `?v=` number everywhere it's imported (including inside `google.js`).
+- Pages import `/auth/google.js`, `/auth/username.js`, `/auth/password-rules.js` and `/auth/leaderboards.js` with a version tag (e.g. `/auth/google.js?v=2`) so browsers don't use a stale cached copy. When you change one of these files, bump the `?v=` number everywhere it's imported (including inside `google.js`).
 - To remove a name or photo from a Firebase profile, use `clearProfileFields` in `/auth/google.js`. `updateProfile(user, { displayName: null })` does not remove anything: the server treats null as "unchanged".
+
+## Leaderboards
+- Each game's top 100 is one Firestore document (`leaderboards/rhythmRunner`), so a leaderboard page loads with one read. Only the Worker writes it (`worker/leaderboard.js`, `POST /api/leaderboard/sync`). Pages call `syncLeaderboards(user)` from `/auth/leaderboards.js` after a new best score, a username or picture change, or deleting player data; don't read player docs one by one on leaderboard pages.
+
+## Writing
+- Use American English spelling in everything on the site and in code comments (color, center, favorite, canceled), not British (colour, centre, favourite, cancelled).
+
+## Icons in the UI
+- Never use Unicode arrows or symbol characters as icons in page text, buttons or instructions (← → ↑ ↓ ⇄ ▶ ◀ ✕ and the like), including text set from JavaScript. Use an inline SVG instead.
+- Match the site's existing icon style: `<svg width="1em" height="1em" viewBox="0 0 16 16" aria-hidden="true" focusable="false" style="vertical-align:-0.125em" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="…"/m/></svg>`. Paths: right `M3 8h10M9 4l4 4-4 4`, left `M13 8H3M7 4L3 8l4 4`, down `M8 3v10M4 9l4 4 4-4`, up `M8 13V3M4 7l4-4 4 4`, close `M4 4l8 8M12 4l-8 8`. For a filled shape (like a play triangle) use `fill="currentColor"` and no stroke.
+- If the icon is the only content of a button or link, give the button an `aria-label`.
+
+## Staff roles
+- Staff are listed in `.github/staff.json` (UID → role: owner, admin, developer, moderator, tester), synced to `staffRoles/{uid}` by `.github/workflows/staff-roles.yml`. Any role passes the under-construction gates and shows a tag on leaderboards. UIDs in its `hiddenFromLeaderboards` list never appear on any leaderboard (enforced in `worker/leaderboard.js` and the sync). The sync deletes `staffRoles` docs not in the file, so never add staff any other way. That workflow also runs on every `firestore.rules` change.
 
 ## Site footer
 - The footer lives in `/_includes/site-footer.html` (styles in `/site-footer.css`). Pages add it with `{% include site-footer.html %}` just before `</body>`; edit the include, not individual pages.

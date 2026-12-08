@@ -8,10 +8,14 @@
 // and are read here as env.STRIPE_SECRET_KEY.
 
 import { authRoutes, authPreflight } from "./shared-session.js";
+import { leaderboardRoutes } from "./leaderboard.js";
+import { cloudinaryRoutes } from "./cloudinary.js";
 
 const routes = {
   "GET /api/hello": () => json({ message: "Hello from Cloudflare Workers" }),
   ...authRoutes,
+  ...leaderboardRoutes,
+  ...cloudinaryRoutes,
 };
 
 export default {

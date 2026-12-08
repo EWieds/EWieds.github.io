@@ -137,9 +137,127 @@ body {
   animation: rr-bump 0.35s ease-out;
 }
 
-.hud-mult.is-double {
+.hud-mult.is-max {
   color: #fff;
   text-shadow: 0 0 10px #ffd60a, 0 0 22px #ffd60a;
+}
+
+.hud-layer {
+  margin-top: 5px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  opacity: 0.9;
+}
+
+.hud-layer {
+  white-space: nowrap;
+}
+
+.hud-layer b {
+  color: #ffe58a;
+}
+
+@media (max-width: 480px) {
+  .hud-top { grid-template-columns: auto 1fr auto; }
+  .hud-zone { font-size: 9px; letter-spacing: 1.5px; }
+  .hud-zone #hud-bpm { display: block; margin: 2px 0 0; }
+  .hud-progress { width: 84px; }
+  .hud-right { gap: 8px; }
+  .hud-layer-label { display: none; }
+  .hud-meter { width: 70px; }
+}
+
+.hud-meter {
+  width: 110px;
+  height: 4px;
+  margin: 4px 0 0 auto;
+  border-radius: 2px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.15);
+}
+
+.hud-meter i {
+  display: block;
+  height: 100%;
+  transform-origin: left;
+  transform: scaleX(0);
+  background: linear-gradient(90deg, #ffd60a, #ffe58a);
+  box-shadow: 0 0 8px #ffd60a;
+}
+
+/* A glow around the screen edge in the player's color */
+#hud-phase {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: box-shadow 0.12s, opacity 0.3s;
+}
+
+#rr-app.is-playing #hud-phase {
+  opacity: 1;
+}
+
+#hud-phase.is-a { box-shadow: inset 0 0 70px rgba(25, 230, 255, 0.28); }
+#hud-phase.is-b { box-shadow: inset 0 0 70px rgba(255, 43, 214, 0.28); }
+/* Prism countdown, above the beat marker */
+.hud-prism {
+  position: absolute;
+  bottom: 104px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  border-image: linear-gradient(90deg, #19e6ff, #ffd60a, #ff2bd6) 1;
+  background: rgba(5, 1, 13, 0.7);
+  font-family: 'Orbitron', 'Segoe UI', sans-serif;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  text-align: center;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+
+.hud-prism.is-on {
+  opacity: 1;
+}
+
+.hud-prism b {
+  display: inline-block;
+  min-width: 3.4em;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+  font-size: 18px;
+  color: #ffd60a;
+}
+
+.hud-prism-sub {
+  margin-top: 2px;
+  font-size: 10px;
+  letter-spacing: 1px;
+  font-family: 'Segoe UI', system-ui, sans-serif;
+  font-weight: 600;
+}
+
+.hud-prism-sub span {
+  color: #19e6ff;
+}
+
+.hud-prism.is-b .hud-prism-sub span {
+  color: #ff2bd6;
+}
+
+.hud-prism.is-on.is-ending {
+  animation: rr-prism-end 0.3s ease-in-out infinite alternate;
+}
+
+@keyframes rr-prism-end {
+  from { opacity: 1; }
+  to { opacity: 0.45; }
 }
 
 .hud-combo {
@@ -217,9 +335,8 @@ body {
   box-shadow: 0 0 8px currentColor;
 }
 
-.power-shield { color: #4cc9f0; }
-.power-magnet { color: #ff4d6d; }
-.power-double { color: #ffd60a; }
+.power-prism { color: #fff; }
+.power-prism b { background: linear-gradient(90deg, #19e6ff, #ff2bd6); }
 
 .hud-banner {
   position: absolute;
@@ -237,6 +354,16 @@ body {
 
 .hud-banner.is-count.is-on {
   animation: rr-count 0.9s ease-out forwards;
+}
+
+.hud-banner.is-prism.is-on {
+  animation: rr-banner 2.2s ease-out forwards;
+}
+
+.hud-banner.is-prism .hud-banner-title {
+  background: linear-gradient(90deg, #19e6ff, #7cff6b, #ffd60a, #ff2bd6);
+  -webkit-background-clip: text;
+  background-clip: text;
 }
 
 .hud-banner.is-small.is-on {
@@ -320,29 +447,6 @@ body {
   opacity: 0.95;
 }
 
-.hud-warn {
-  position: absolute;
-  top: 36%;
-  width: 34px;
-  height: 34px;
-  margin-left: -17px;
-  border-radius: 8px;
-  background: #ff8c1a;
-  color: #120600;
-  font-family: 'Orbitron', 'Segoe UI', sans-serif;
-  font-weight: 900;
-  font-size: 22px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 0 18px #ff8c1a;
-  opacity: 0;
-}
-
-.hud-warn.is-on {
-  animation: rr-warn 0.25s ease-in-out infinite alternate;
-}
-
 #hud-flash {
   position: absolute;
   inset: 0;
@@ -353,6 +457,36 @@ body {
 #hud-flash.is-hit {
   background: radial-gradient(ellipse at center, transparent 35%, rgba(255, 30, 70, 0.6));
   animation: rr-flash 0.7s ease-out;
+}
+
+/* Color switch: a quick chromatic flash at the screen edge */
+#hud-shift {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+}
+
+#hud-shift.to-a,
+#hud-shift.to-b {
+  animation: rr-shift 0.28s ease-out;
+}
+
+#hud-shift.to-a {
+  box-shadow: inset 6px 0 40px rgba(255, 43, 214, 0.35), inset -6px 0 40px rgba(25, 230, 255, 0.55), inset 0 0 120px rgba(25, 230, 255, 0.25);
+}
+
+#hud-shift.to-b {
+  box-shadow: inset -6px 0 40px rgba(25, 230, 255, 0.35), inset 6px 0 40px rgba(255, 43, 214, 0.55), inset 0 0 120px rgba(255, 43, 214, 0.25);
+}
+
+@keyframes rr-shift {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #hud-shift.to-a, #hud-shift.to-b { animation-duration: 0.15s; }
 }
 
 #hud-flash.is-power {
@@ -491,7 +625,6 @@ body {
 }
 
 .rr-btn:focus-visible,
-.rr-link:focus-visible,
 .seg button:focus-visible {
   outline: 2px solid #ffd60a;
   outline-offset: 3px;
@@ -547,14 +680,15 @@ body {
   display: none;
 }
 
-.rr-link {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: #00e5c4;
+.rr-account {
+  margin: 10px 0 0;
+  color: #c9c3e6;
   font-size: 13px;
-  text-decoration: underline;
-  cursor: pointer;
+}
+
+.rr-account a {
+  color: #00e5c4;
+  font-weight: 700;
 }
 
 .rr-howto {
@@ -587,6 +721,101 @@ body {
   grid-column: 1 / -1;
   color: #ffd60a;
   font-weight: 600;
+}
+
+.rr-howto kbd svg {
+  display: block;
+  margin: 1px auto;
+}
+
+.rr-keys svg + svg,
+.rr-swap svg {
+  margin-left: 2px;
+}
+
+.rr-howto-btn {
+  width: 100%;
+  margin: 14px 0;
+}
+
+/* How to play modal */
+.rr-modal {
+  width: min(460px, calc(100vw - 28px));
+  max-height: calc(100dvh - 28px);
+  box-sizing: border-box;
+  padding: 24px 22px 20px;
+  border: 1px solid rgba(0, 229, 196, 0.45);
+  border-radius: 18px;
+  background: #0b0918;
+  color: #fff;
+  box-shadow: 0 0 50px rgba(0, 229, 196, 0.18);
+  font-family: 'Segoe UI', system-ui, sans-serif;
+  text-align: center;
+}
+
+.rr-modal::backdrop {
+  background: rgba(3, 0, 10, 0.7);
+  backdrop-filter: blur(3px);
+}
+
+.rr-modal h2 {
+  margin: 0 0 4px;
+  font-family: 'Orbitron', 'Segoe UI', sans-serif;
+  font-size: 20px;
+  letter-spacing: 4px;
+  color: #00e5c4;
+}
+
+.rr-modal .rr-howto {
+  margin: 14px 0 12px;
+}
+
+.rr-modal-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 50%;
+  background: transparent;
+  color: #fff;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.rr-modal-close:focus-visible {
+  outline: 2px solid #ffd60a;
+  outline-offset: 2px;
+}
+
+.rr-rules {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+  text-align: left;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #d9d4f2;
+}
+
+.rr-rules li {
+  margin-bottom: 7px;
+}
+
+.rr-rules b {
+  color: var(--c);
+}
+
+.rr-zone-rules {
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.rr-modal .rr-btn-play {
+  margin-top: 4px;
 }
 
 .only-touch { display: none; }
@@ -798,117 +1027,6 @@ body {
   color: #00e5c4;
 }
 
-/* ---------- Username prompt ---------- */
-
-#usernamePrompt {
-  display: none;
-  position: fixed;
-  top: 50%;
-  left: 50%;
-  z-index: 50;
-  transform: translate(-50%, -50%);
-  width: min(320px, calc(100vw - 32px));
-  box-sizing: border-box;
-  padding: 24px;
-  border: 1px solid #00e5c4;
-  border-radius: 16px;
-  background: #0c0a1c;
-  box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.55), 0 0 40px rgba(0, 229, 196, 0.25);
-  text-align: center;
-}
-
-#usernamePrompt h2 {
-  margin: 0 0 10px;
-  font-family: 'Orbitron', 'Segoe UI', sans-serif;
-  font-size: 18px;
-  letter-spacing: 3px;
-  color: #00e5c4;
-}
-
-#usernamePrompt .username-disclaimer {
-  margin: 0 0 14px;
-  color: #d3d8d6;
-  font-size: 13px;
-  line-height: 1.5;
-}
-
-#usernamePrompt .username-disclaimer a {
-  color: #00e5c4;
-}
-
-#usernameInput {
-  width: 100%;
-  box-sizing: border-box;
-  margin-bottom: 12px;
-  padding: 10px;
-  border: 1px solid #00e5c4;
-  border-radius: 8px;
-  background: #05010d;
-  color: #fff;
-  font-size: 15px;
-  text-align: center;
-}
-
-/* ---------- Under-construction gate ---------- */
-
-#uc-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 100000;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-  background: rgba(10, 10, 10, 0.97);
-  color: #fff;
-  text-align: center;
-}
-
-#uc-overlay[hidden] {
-  display: none;
-}
-
-/* The site's feedback button would sit on top of the beat indicator mid-run. */
-html body.rr-in-run #feedback-launcher-wrap {
-  display: none !important;
-}
-
-/* Keep the site navbar usable above the construction overlay. */
-.cz-nav { z-index: 100001 !important; }
-.cz-drawer-backdrop { z-index: 100002 !important; }
-
-#uc-overlay .uc-box {
-  max-width: 420px;
-  padding: 28px 24px;
-  border: 1px solid #00d1b2;
-  border-radius: 12px;
-  background: #111;
-}
-
-#uc-overlay h2 {
-  margin: 0 0 12px;
-  color: #00d1b2;
-  letter-spacing: 2px;
-}
-
-#uc-overlay p {
-  margin: 0 0 18px;
-  line-height: 1.5;
-}
-
-#uc-overlay a {
-  display: inline-block;
-  padding: 10px 20px;
-  border-radius: 6px;
-  background: #00d1b2;
-  color: #0a0a0a;
-  font-weight: bold;
-  text-decoration: none;
-}
-
-#uc-overlay .uc-warn {
-  color: #ff6b6b;
-}
 
 /* ---------- Small screens ---------- */
 
@@ -982,12 +1100,16 @@ html body.rr-in-run #feedback-launcher-wrap {
   100% { opacity: 0; }
 }
 
-@keyframes rr-warn {
-  from { opacity: 0.55; transform: scale(0.92); }
-  to { opacity: 1; transform: scale(1.08); }
-}
 
 @keyframes rr-glow {
   from { text-shadow: 0 0 6px rgba(255, 214, 10, 0.4); }
   to { text-shadow: 0 0 18px rgba(255, 214, 10, 0.9); }
+}
+
+/* Leaderboard button on the menu: white text, visited or not. */
+a.rr-lb-btn,
+a.rr-lb-btn:visited {
+  width: 100%;
+  margin-top: 16px;
+  color: #fff;
 }

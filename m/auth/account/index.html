@@ -101,6 +101,9 @@ layout: null
     .crop-box { max-height: 300px; width: 100%; overflow: hidden; border-radius: 12px; margin-bottom: 16px; }
     .cropper-view-box, .cropper-face { border-radius: 50%; outline: none; }
     .cropper-view-box { outline: 2px solid #00d1b2; box-shadow: 0 0 0 4000px rgba(0,0,0,0.4); }
+    /* Cropper's handles and edges are blue by default. */
+    .cropper-line, .cropper-point, .cropper-point.point-se::before { background-color: #00d1b2; }
+    .cropper-view-box { outline-color: #00d1b2; }
 
     /* ---------- Google account ---------- */
     .acct-panel .g-sub { margin: 0 0 6px; font-size: 16px; color: var(--auth-text); }
@@ -216,6 +219,7 @@ layout: null
                 <img id="pic-google-img" alt="" referrerpolicy="no-referrer">
                 <span id="pic-google-text">Use my Google photo</span>
               </button>
+              <button type="button" class="auth-secondary" id="pic-recrop" hidden>Crop photo</button>
               <button type="button" class="auth-secondary" id="pic-remove" hidden>Remove photo</button>
             </div>
             <div class="auth-msg" id="picture-msg" role="alert" aria-live="polite"></div>
@@ -368,9 +372,10 @@ layout: null
       EmailAuthProvider, GoogleAuthProvider, updateProfile, updateEmail, unlink, linkWithPopup
     } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
     import { getFirestore, doc, deleteDoc, collection, query, where, getDocs } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
-    import { claimUsername, getProfile, setUseGooglePhoto, validateUsername, USERNAME_MAX } from "/m/auth/username.js?v=4";
+    import { claimUsername, getProfile, setUseGooglePhoto, setUploadedPhoto, publishProfilePhoto, validateUsername, USERNAME_MAX } from "/m/auth/username.js?v=8";
+    import { syncLeaderboards } from "/m/auth/leaderboards.js?v=1";
     import { attachPasswordChecklist, PASSWORD_RULES_MESSAGE } from "/m/auth/password-rules.js?v=1";
-    import { scrubGoogleProfile, clearProfileFields, googlePhotoOf, rememberGooglePhotoChoice, rememberUsername, profileChanged, googleErrorMessage, CHOOSE_USERNAME_URL } from "/m/auth/google.js?v=9";
+    import { scrubGoogleProfile, clearProfileFields, googlePhotoOf, rememberGooglePhotoChoice, rememberUsername, profileChanged, googleErrorMessage, CHOOSE_USERNAME_URL } from "/m/auth/google.js?v=13";
 
     const app = initializeApp({ apiKey: "AIzaSyAgu1uiobgixRWcvIja6bI1l6M2KQ36FL4", authDomain: "www.carzzyapps.com", projectId: "carzzy-apps" });
     const auth = getAuth(app);
@@ -381,6 +386,8 @@ layout: null
     let user = null;
     let username = "";
     let useGooglePhoto = false;   // Google users: is their Google photo their picture?
+    let uploadedPhoto = "";       // the picture they uploaded, kept while the Google photo is used
+    let originalPhoto = "";       // the full-size image it was cropped from ("" for older uploads)
     let cropper = null;
 
     const hasPassword = () => user.providerData.some((p) => p.providerId === "password");
@@ -439,7 +446,7 @@ layout: null
         const provider = new GoogleAuthProvider();
         provider.setCustomParameters({ prompt: "select_account" });
         await reauthenticateWithPopup(user, provider);
-        await scrubGoogleProfile(user, username, useGooglePhoto);
+        await scrubGoogleProfile(user, username, useGooglePhoto, uploadedPhoto);
       }
     }
 
@@ -493,7 +500,8 @@ layout: null
           el.textContent = initial;
         }
       });
-      $("pic-remove").hidden = !user.photoURL;
+      $("pic-remove").hidden = !user.photoURL && !uploadedPhoto;
+      $("pic-recrop").hidden = !uploadedPhoto || user.photoURL !== uploadedPhoto;
 
       // Google users choose whether their Google photo is their picture.
       const googlePhoto = hasGoogle() ? googlePhotoOf(user) : "";
@@ -558,6 +566,14 @@ layout: null
         const profile = await getProfile(app, u.uid);
         username = profile.username || "";
         useGooglePhoto = profile.useGooglePhoto;
+        uploadedPhoto = profile.uploadedPhotoURL;
+        originalPhoto = profile.originalPhotoURL;
+        // Pictures uploaded before uploadedPhotoURL existed: save the one on
+        // the profile now, so turning the Google photo on and off keeps it.
+        if (!uploadedPhoto && u.photoURL && u.photoURL !== googlePhotoOf(u) && !useGooglePhoto) {
+          uploadedPhoto = u.photoURL;
+          await setUploadedPhoto(app, u.uid, uploadedPhoto);
+        }
       } catch (err) {
         console.error("Could not load username.", err);
         username = u.displayName || "";
@@ -566,7 +582,7 @@ layout: null
       // Google can put its name and photo back on the profile; apply the
       // person's choices again.
       if (hasGoogle()) {
-        try { await scrubGoogleProfile(user, username, useGooglePhoto); }
+        try { await scrubGoogleProfile(user, username, useGooglePhoto, uploadedPhoto); }
         catch (err) { console.error("Could not update profile.", err); }
       }
 
@@ -615,13 +631,24 @@ layout: null
     const drop = $("pic-drop");
     const modal = $("crop-modal");
 
+    // What's being cropped: a new file, or null to crop the current picture
+    // again (from its full-size original when there is one).
+    let cropFile = null;
+
     function openCrop(file) {
       if (!file || !file.type.startsWith("image/")) return showMsg("picture-msg", "Please choose an image file.", "error");
+      cropFile = file;
+      showCropper(URL.createObjectURL(file));
+    }
+
+    function showCropper(src) {
       const img = $("crop-preview");
-      img.src = URL.createObjectURL(file);
+      // Cloudinary images need CORS so the cropped canvas can be read.
+      if (src.startsWith("https:")) img.crossOrigin = "anonymous"; else img.removeAttribute("crossorigin");
+      img.src = src;
       modal.classList.add("is-open");
       if (cropper) cropper.destroy();
-      cropper = new Cropper(img, { aspectRatio: 1, viewMode: 1, background: false });
+      cropper = new Cropper(img, { aspectRatio: 1, viewMode: 1, autoCropArea: 1, background: false });
       $("crop-save").focus();
     }
 
@@ -638,24 +665,65 @@ layout: null
     $("crop-cancel").addEventListener("click", closeCrop);
     modal.addEventListener("keydown", (e) => { if (e.key === "Escape") closeCrop(); });
 
+    $("pic-recrop").addEventListener("click", () => {
+      if (!uploadedPhoto) return;
+      cropFile = null;
+      showCropper(originalPhoto || uploadedPhoto);
+    });
+
+    // Uploads a JPEG to Cloudinary and returns its URL.
+    async function uploadToCloudinary(blob) {
+      const formData = new FormData();
+      formData.append("file", blob, "profile.jpg");
+      formData.append("upload_preset", uploadPreset);
+      formData.append("context", "uid=" + user.uid);   // lets the Worker check who owns it before deleting
+      const resp = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/image/upload`, { method: "POST", body: formData });
+      if (!resp.ok) throw new Error("Upload failed: " + resp.status);
+      return (await resp.json()).secure_url;
+    }
+
+    // The new file, at most 1600 pixels on its longest side, kept so the
+    // picture can be cropped again later.
+    async function originalBlob(file) {
+      const bitmap = await createImageBitmap(file);
+      const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(bitmap.width * scale);
+      canvas.height = Math.round(bitmap.height * scale);
+      const ctx = canvas.getContext("2d");
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      bitmap.close();
+      return new Promise((res) => canvas.toBlob(res, "image/jpeg", 0.9));
+    }
+
     $("crop-save").addEventListener("click", async () => {
       if (!cropper) return;
       const btn = $("crop-save");
-      setBusy(btn, true, "Uploading…");
+      setBusy(btn, true, cropFile ? "Uploading…" : "Saving…");
       try {
         const blob = await new Promise((res) => cropper.getCroppedCanvas({ width: 200, height: 200, imageSmoothingQuality: "high" }).toBlob(res, "image/jpeg", 0.9));
-        const formData = new FormData();
-        formData.append("file", blob, "profile.jpg");
-        formData.append("upload_preset", uploadPreset);
-        const resp = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/image/upload`, { method: "POST", body: formData });
-        if (!resp.ok) throw new Error("Upload failed: " + resp.status);
-        const data = await resp.json();
-        await updateProfile(user, { photoURL: data.secure_url });
+        if (!blob) throw new Error("Could not crop the image");
+        const oldUpload = uploadedPhoto || user.photoURL;
+        const oldOriginal = originalPhoto;
+        // Cropping again keeps the same original (an older upload without
+        // one becomes its own original).
+        const newOriginal = cropFile ? await uploadToCloudinary(await originalBlob(cropFile)) : (originalPhoto || uploadedPhoto);
+        const newPhoto = await uploadToCloudinary(blob);
+        await updateProfile(user, { photoURL: newPhoto });
+        uploadedPhoto = newPhoto;
+        originalPhoto = newOriginal;
+        await setUploadedPhoto(app, user.uid, uploadedPhoto, originalPhoto);
         await stopUsingGooglePhoto();
+        await publishProfilePhoto(app, user, false);
         profileChanged();
         closeCrop();
         renderAvatar();
         showMsg("picture-msg", "Profile picture updated!", "success");
+        // The pictures it replaced (but not the original it was just cropped from).
+        for (const old of new Set([oldUpload, oldOriginal])) {
+          if (old && old !== newPhoto && old !== newOriginal) await deleteFromCloudinary(old);
+        }
       } catch (err) {
         console.error(err);
         showMsg("picture-msg", "Upload failed. Please try again.", "error");
@@ -679,7 +747,7 @@ layout: null
       try {
         await setUseGooglePhoto(app, user, username, next);
         useGooglePhoto = next;
-        await scrubGoogleProfile(user, username, next);   // puts the Google photo on, or takes it off
+        await scrubGoogleProfile(user, username, next, uploadedPhoto);   // puts the Google photo on, or takes it off
         renderAvatar();
         showMsg("picture-msg", next ? "Your Google photo is now your profile picture." : "Your Google photo is no longer used.", "success");
       } catch (err) {
@@ -690,13 +758,38 @@ layout: null
       }
     });
 
+    // Deletes an uploaded picture from Cloudinary (worker/cloudinary.js).
+    // Never throws: the picture is already off the profile by then.
+    // idToken can be passed in when the account is about to be deleted (a
+    // deleted user can't get a new one; the old one still works for an hour).
+    async function deleteFromCloudinary(url, idToken) {
+      if (!url || !url.startsWith(`https://res.cloudinary.com/${cloudName}/`)) return;
+      try {
+        const res = await fetch("/m/api/profile/delete-photo", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ idToken: idToken || await user.getIdToken(), url })
+        });
+        if (!res.ok) console.warn("Could not delete the picture from Cloudinary.", res.status);
+      } catch (err) {
+        console.warn("Could not delete the picture from Cloudinary.", err);
+      }
+    }
+
     $("pic-remove").addEventListener("click", async () => {
       try {
+        // Removes the uploaded picture too, even when the Google photo is showing.
+        const oldPhoto = uploadedPhoto || user.photoURL;
+        const oldOriginal = originalPhoto;
         await clearProfileFields(user, { photo: true });
+        if (uploadedPhoto || originalPhoto) { uploadedPhoto = originalPhoto = ""; await setUploadedPhoto(app, user.uid, ""); }
         await stopUsingGooglePhoto();
+        await publishProfilePhoto(app, user, false);
         profileChanged();
         renderAvatar();
         showMsg("picture-msg", "Profile picture removed.", "success");
+        await deleteFromCloudinary(oldPhoto);
+        if (oldOriginal && oldOriginal !== oldPhoto) await deleteFromCloudinary(oldOriginal);
       } catch (err) {
         console.error(err);
         showMsg("picture-msg", "Couldn't remove the picture. Please try again.", "error");
@@ -824,7 +917,7 @@ layout: null
     // After a Google account is linked: apply the person's name and photo
     // choices to the new Google profile.
     async function afterGoogleLinked() {
-      try { await scrubGoogleProfile(user, username, useGooglePhoto); }
+      try { await scrubGoogleProfile(user, username, useGooglePhoto, uploadedPhoto); }
       catch (err) { console.error("Could not update profile.", err); }
     }
 
@@ -835,7 +928,11 @@ layout: null
       }
       rememberGooglePhotoChoice(user.uid, false);
       if (oldPhoto && user.photoURL === oldPhoto) {
-        try { await clearProfileFields(user, { photo: true }); } catch (err) { console.error(err); }
+        try {
+          if (uploadedPhoto) await updateProfile(user, { photoURL: uploadedPhoto });
+          else await clearProfileFields(user, { photo: true });
+          await publishProfilePhoto(app, user, false);
+        } catch (err) { console.error(err); }
       }
       profileChanged();
     }
@@ -876,7 +973,7 @@ layout: null
           const result = await reauthenticateWithPopup(user, newGoogleProvider());
           oldGoogleCred = GoogleAuthProvider.credentialFromResult(result);
           if (!oldGoogleCred) throw new Error("No Google credential");
-          await scrubGoogleProfile(user, username, useGooglePhoto);
+          await scrubGoogleProfile(user, username, useGooglePhoto, uploadedPhoto);
           setBusy(btn, false);
           $("g-switch-label").textContent = "Choose new Google account";
           $("g-switch-cancel").hidden = false;
@@ -999,15 +1096,25 @@ layout: null
       // Firestore rules need the player signed in to delete their data, so
       // this all happens before the account itself is deleted.
       await deletePlayerData(user.uid);
+      await syncLeaderboards(user);   // takes them off the leaderboards (their scores are gone)
       await deleteLegacyUsernames(user.uid).catch((e2) => console.warn("Could not delete old usernames.", e2));
       await deleteDoc(doc(db, "usernames", user.uid));
+      // The uploaded picture is deleted from Cloudinary only once the account
+      // is gone, with a token taken while it still exists.
+      const photo = uploadedPhoto || user.photoURL;
+      const idToken = await user.getIdToken();
       try {
         await deleteUser(user);
       } catch (err) {
-        // Account still exists: give the username back before reporting it.
-        if (username) await claimUsername(app, user, username).catch((e2) => console.error("Could not restore username.", e2));
+        // Account still exists: give the username (and picture) back before reporting it.
+        if (username) {
+          await claimUsername(app, user, username).catch((e2) => console.error("Could not restore username.", e2));
+          if (uploadedPhoto) await setUploadedPhoto(app, user.uid, uploadedPhoto, originalPhoto);
+        }
         throw err;
       }
+      await deleteFromCloudinary(photo, idToken);
+      if (originalPhoto && originalPhoto !== photo) await deleteFromCloudinary(originalPhoto, idToken);
       localStorage.removeItem("signIn");
       try { localStorage.removeItem("czNavUser"); } catch (_) { /* ignore */ }
       window.location.href = "/m/";

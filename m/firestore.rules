@@ -13,13 +13,31 @@ service cloud.firestore {
       allow list, create, update, delete: if false;
     }
 
-    // Site-wide admins (Rhythm Runner gate, etc.). Managed by .github/site-admins.json.
-    match /siteAdmins/{userId} {
+    // Staff roles ({ role: "owner" | "admin" | ... }): any role gets into
+    // under-construction pages. Managed by .github/staff.json; leaderboards
+    // get a copy of the role for the tags, so nobody else needs to read these.
+    match /staffRoles/{userId} {
       allow get: if request.auth != null && request.auth.uid == userId;
       allow list, create, update, delete: if false;
     }
 
     match /usernames/{username} {
+      // Optional photoURL: the profile picture the person chose, shown on
+      // leaderboards ("" = none). Kept in step by /auth/username.js.
+      // Optional uploadedPhotoURL: the picture they uploaded, kept so it can
+      // be put back after they stop using their Google photo.
+      // Optional originalPhotoURL: the full-size image it was cropped from.
+      function validPhotoURL(data) {
+        return validURLField(data, 'photoURL') && validURLField(data, 'uploadedPhotoURL')
+          && validURLField(data, 'originalPhotoURL');
+      }
+      function validURLField(data, field) {
+        return !(field in data)
+          || (data[field] is string
+            && data[field].size() <= 2048
+            && (data[field] == '' || data[field].matches('^https://[^\\s"<>]+$')));
+      }
+
       // Legacy: doc id = lowercase username, fields uid/guest/username.
       function validUsernameClaim(data) {
         return data.keys().hasAll(['uid', 'guest', 'username'])
@@ -29,13 +47,14 @@ service cloud.firestore {
           && data.username.matches('^[^/]{1,30}$')
           && username.matches('^[^/]{1,30}$')
           && (!('useGooglePhoto' in data) || data.useGooglePhoto is bool)
+          && validPhotoURL(data)
           && (data.guest
             ? request.auth.token.firebase.sign_in_provider == 'anonymous'
             : request.auth.token.email is string);
       }
       // Current sign-up: doc id = uid, fields uid/guest/username/usernameLower,
       // plus optional useGooglePhoto (whether a Google user's Google photo is
-      // their profile picture).
+      // their profile picture) and photoURL (see validPhotoURL).
       function validUidClaim(data) {
         return username == request.auth.uid
           && data.keys().hasAll(['uid', 'guest', 'username', 'usernameLower'])
@@ -46,6 +65,7 @@ service cloud.firestore {
           && !data.username.matches('.*/.*')
           && data.usernameLower == data.username.lower()
           && (!('useGooglePhoto' in data) || data.useGooglePhoto is bool)
+          && validPhotoURL(data)
           && (data.guest
             ? request.auth.token.firebase.sign_in_provider == 'anonymous'
             : request.auth.token.email is string);
@@ -283,6 +303,13 @@ service cloud.firestore {
         && validRRBest(request.resource.data, ('RRBest' in resource.data) ? resource.data.RRBest : 0);
       // Owner can delete (used when deleting their account).
       allow delete: if request.auth != null && request.auth.uid == uid;
+    }
+
+    // Top-100 leaderboards, one document per game, so a page loads one with
+    // a single read. Only the Worker writes them (worker/leaderboard.js).
+    match /leaderboards/{board} {
+      allow read: if true;
+      allow write: if false;
     }
 
     match /rhythmRunnerScores/{playerId} {

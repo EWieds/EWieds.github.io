@@ -11,8 +11,8 @@ layout: null
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>Rhythm Runner | Carzzy Apps</title>
 
-    <meta name="description" content="Run to the beat in a 3D rhythm runner with a soundtrack made live as you play: jump spikes, slide under lasers and dodge walls across four zones.">
-    <meta name="keywords" content="Rhythm Runner, rhythm game, 3D runner, endless runner, music game, browser game">
+    <meta name="description" content="Ride a pulse of light through a 3D tunnel and play the soundtrack as you go: switch colors to pass gates, collect the melody's notes and build the track layer by layer.">
+    <meta name="keywords" content="Rhythm Runner, rhythm game, 3D tunnel game, music game, browser game">
     <meta name="author" content="Avis, DeBus">
     <meta name="robots" content="index, follow, max-image-preview:large">
     <meta name="theme-color" content="#05010d">
@@ -22,13 +22,13 @@ layout: null
     <meta property="og:site_name" content="Carzzy Apps">
     <meta property="og:locale" content="en_US">
     <meta property="og:title" content="Rhythm Runner | Carzzy Apps">
-    <meta property="og:description" content="Run to the beat in a 3D rhythm runner with a soundtrack made live as you play: jump spikes, slide under lasers and dodge walls across four zones.">
+    <meta property="og:description" content="Ride a pulse of light through a 3D tunnel and play the soundtrack as you go: switch colors to pass gates, collect the melody's notes and build the track layer by layer.">
     <meta property="og:url" content="https://www.carzzyapps.com/Rhythm-Runner/">
     <meta property="og:image" content="https://www.carzzyapps.com/Carzzy%20Apps%20Logo.png">
     <meta property="og:image:alt" content="Carzzy Apps logo">
     <meta name="twitter:card" content="summary">
     <meta name="twitter:title" content="Rhythm Runner | Carzzy Apps">
-    <meta name="twitter:description" content="Run to the beat in a 3D rhythm runner with a soundtrack made live as you play: jump spikes, slide under lasers and dodge walls across four zones.">
+    <meta name="twitter:description" content="Ride a pulse of light through a 3D tunnel and play the soundtrack as you go: switch colors to pass gates, collect the melody's notes and build the track layer by layer.">
     <meta name="twitter:image" content="https://www.carzzyapps.com/Carzzy%20Apps%20Logo.png">
     <meta name="twitter:image:alt" content="Carzzy Apps logo">
     <link rel="canonical" href="https://www.carzzyapps.com/Rhythm-Runner/">
@@ -47,7 +47,7 @@ layout: null
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@600;700;800;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/m/Rhythm-Runner/style.css?v=1">
+  <link rel="stylesheet" href="/m/Rhythm-Runner/style.css?v=11">
 
   <script type="importmap">
     {
@@ -65,19 +65,13 @@ layout: null
 
   <script src="/m/nav-bar.js"></script>
 
-  <div id="uc-overlay" role="dialog" aria-modal="true" aria-labelledby="uc-title">
-    <div class="uc-box">
-      <h2 id="uc-title">UNDER CONSTRUCTION</h2>
-      <p id="uc-message">Rhythm Runner is being worked on. Sign in with an admin account to get access.</p>
-      <a id="uc-signin" href="/m/auth/sign-in/">SIGN IN</a>
-    </div>
-  </div>
-
   <main id="rr-app">
     <canvas id="rr-canvas" aria-label="Rhythm Runner game view"></canvas>
     <div id="rr-stage"></div>
     <div id="rr-fx" aria-hidden="true"></div>
     <div id="hud-flash" aria-hidden="true"></div>
+    <div id="hud-phase" class="is-a" aria-hidden="true"></div>
+    <div id="hud-shift" aria-hidden="true"></div>
 
     <div id="rr-hud" class="is-hidden">
       <div class="hud-top">
@@ -93,18 +87,23 @@ layout: null
         <div class="hud-right">
           <div class="hud-multbox">
             <div class="hud-mult" id="hud-mult">x1</div>
-            <div class="hud-combo"><span id="hud-combo">0</span> COMBO</div>
+            <div class="hud-layer"><span class="hud-layer-label">GROOVE: </span><b id="hud-layer">DRUMS</b></div>
+            <div class="hud-meter"><i id="hud-meter-fill"></i></div>
+            <div class="hud-combo"><span id="hud-combo">0</span> STREAK</div>
           </div>
           <button type="button" id="hud-pause" class="hud-pause" aria-label="Pause">
             <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="2" width="3.5" height="12" rx="1" fill="currentColor"/m/><rect x="9.5" y="2" width="3.5" height="12" rx="1" fill="currentColor"/m/></svg>
           </button>
         </div>
       </div>
-      <div id="hud-warnings"></div>
       <div id="hud-banner" class="hud-banner" aria-live="polite"></div>
       <div id="hud-hint" class="hud-hint">
-        <span class="only-keys">Move ON the beat: ← → lanes · ↑ jump · ↓ slide</span>
-        <span class="only-touch">Move ON the beat: swipe ← → ↑ ↓ · tap to jump</span>
+        <span class="only-keys"><span class="rr-keys"><svg width="1em" height="1em" viewBox="0 0 16 16" aria-hidden="true" focusable="false" style="vertical-align:-0.125em" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8H3M7 4L3 8l4 4"/m/></svg><svg width="1em" height="1em" viewBox="0 0 16 16" aria-hidden="true" focusable="false" style="vertical-align:-0.125em" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"/m/></svg></span> turn · SPACE switch color · collect the gold notes</span>
+        <span class="only-touch">Tap left / right to turn · tap the middle to switch color</span>
+      </div>
+      <div id="hud-prism" class="hud-prism" aria-live="off">
+        <div>PRISM ENDS IN <b id="hud-prism-left">4.0s</b></div>
+        <div class="hud-prism-sub">then you're <span id="hud-prism-color">BLUE</span></div>
       </div>
       <div class="hud-beat" id="hud-beat" aria-hidden="true">
         <i class="beat-tick"></i><i class="beat-tick"></i><i class="beat-tick"></i>
@@ -116,34 +115,22 @@ layout: null
     <section id="rr-menu" class="rr-screen" aria-labelledby="rr-title">
       <div class="rr-card">
         <h1 class="rr-logo" id="rr-title"><span>RHYTHM</span><span>RUNNER</span></h1>
-        <p class="rr-tag">A 3D runner where the whole world moves to the music. The soundtrack is made live as you play, so every run sounds a little different.</p>
+        <p class="rr-tag">Ride a pulse of light through a tunnel that moves to the music, and play the song as you go. The soundtrack is made live, so every run sounds different.</p>
         <button type="button" id="startBtn" class="rr-btn rr-btn-play" disabled>LOADING…</button>
         <p id="rr-error" class="rr-error" hidden></p>
         <div class="rr-meta">
-          <span>BEST <b id="best-score">0</b></span>
+          <span>BEST <b id="best-score">–</b></span>
           <span id="usernameDisplay"></span>
-          <button type="button" id="changeUsernameBtn" class="rr-link" style="display: none">Change username</button>
         </div>
+        <p id="rr-account" class="rr-account" hidden></p>
 
-        <div class="rr-howto">
-          <span><span class="only-keys"><kbd>←</kbd><kbd>→</kbd></span><span class="only-touch">Swipe ← →</span></span><span>Change lanes and dodge walls and trains</span>
-          <span><span class="only-keys"><kbd>↑</kbd><kbd>Space</kbd></span><span class="only-touch">Swipe ↑ / tap</span></span><span>Jump over spikes and holes</span>
-          <span><span class="only-keys"><kbd>↓</kbd></span><span class="only-touch">Swipe ↓</span></span><span>Slide under lasers (dives in mid-air)</span>
-          <span class="tip">Move on the beat for PERFECT bonuses and a bigger combo.</span>
-        </div>
-
-        <ul class="rr-legend">
-          <li style="--c: #ff3355">Jump</li>
-          <li style="--c: #ffd60a">Slide</li>
-          <li style="--c: #00e5c4">Dodge walls</li>
-          <li style="--c: #ff8c1a">Dodge trains</li>
-        </ul>
+        <button type="button" class="rr-btn rr-btn-ghost rr-howto-btn" data-howto>HOW TO PLAY</button>
 
         <ul class="rr-zones" aria-label="Zones">
-          <li style="--c: #00e5c4">NEON DRIVE</li>
-          <li style="--c: #9bf6ff">CRYSTAL CAVERNS</li>
-          <li style="--c: #ffb300">SOLAR DUNES</li>
-          <li style="--c: #c77dff">HYPERSPACE</li>
+          <li style="--c: #9d8bff">NEON DRIVE</li>
+          <li style="--c: #a8e8ff">CRYSTAL CAVERNS</li>
+          <li style="--c: #ffb627">SOLAR DUNES</li>
+          <li style="--c: #3ddc84">HYPERSPACE</li>
         </ul>
 
         <div class="rr-settings">
@@ -153,7 +140,7 @@ layout: null
           <label>Volume <input type="range" class="rr-volume" min="0" max="100" value="80" aria-label="Volume"></label>
         </div>
 
-        <a class="rr-link" href="/m/Leaderboards/RR/">View the leaderboard</a>
+        <a class="rr-btn rr-btn-ghost rr-lb-btn" href="/m/Leaderboards/RR/">LEADERBOARD</a>
       </div>
     </section>
 
@@ -163,6 +150,7 @@ layout: null
         <div class="rr-stack">
           <button type="button" id="resumeBtn" class="rr-btn rr-btn-play">RESUME</button>
           <button type="button" id="restartBtn" class="rr-btn rr-btn-ghost">RESTART</button>
+          <button type="button" class="rr-btn rr-btn-ghost" data-howto>HOW TO PLAY</button>
           <button type="button" id="quitBtn" class="rr-btn rr-btn-ghost">QUIT TO MENU</button>
         </div>
         <div class="rr-settings" style="margin-top: 18px">
@@ -176,14 +164,14 @@ layout: null
 
     <section id="rr-over" class="rr-screen" hidden aria-labelledby="rr-over-title">
       <div class="rr-card">
-        <h2 class="rr-over-title" id="rr-over-title">SYSTEM CRASH</h2>
+        <h2 class="rr-over-title" id="rr-over-title">SIGNAL LOST</h2>
         <div class="rr-final"><span id="over-score">0</span><small>SCORE</small></div>
         <div id="over-best" class="rr-newbest" hidden>NEW BEST!</div>
-        <div class="rr-bestline">Best: <b id="over-best-val">0</b></div>
+        <div class="rr-bestline">Best: <b id="over-best-val">–</b></div>
         <div class="rr-stats">
           <div class="rr-stat wide"><small>ZONE REACHED</small><b id="over-zone">1</b></div>
-          <div class="rr-stat"><small>MAX COMBO</small><b id="over-combo">0</b></div>
-          <div class="rr-stat"><small>ORBS</small><b id="over-orbs">0</b></div>
+          <div class="rr-stat"><small>BEST STREAK</small><b id="over-combo">0</b></div>
+          <div class="rr-stat"><small>NOTES PLAYED</small><b id="over-notes">0</b></div>
           <div class="rr-stat"><small>PERFECTS</small><b id="over-perfect">0</b></div>
           <div class="rr-stat"><small>TIME</small><b id="over-time">0:00</b></div>
         </div>
@@ -197,16 +185,30 @@ layout: null
     </section>
   </main>
 
-  <!-- USERNAME PROMPT -->
-  <div id="usernamePrompt" role="dialog" aria-modal="true" aria-labelledby="usernamePromptTitle">
-    <h2 id="usernamePromptTitle">ENTER USERNAME</h2>
-    <p class="username-disclaimer">Use 2–20 letters, numbers, or underscores. Do not use your real name or claim someone else's username. Inappropriate or invalid usernames will be replaced with a randomly generated username. Your scores are saved and shown on the <a href="/m/Leaderboards/RR/" target="_blank" rel="noopener" title="Opens in a new tab">leaderboard</a>.</p>
-    <input id="usernameInput" type="text" maxlength="20" placeholder="Do not use your real name" autocomplete="off">
-    <div class="rr-row">
-      <button type="button" id="cancelUsernameBtn" class="rr-btn rr-btn-ghost">CANCEL</button>
-      <button type="button" id="saveUsernameBtn" class="rr-btn rr-btn-play" style="font-size: 14px; padding: 12px">SAVE</button>
+  <!-- How to play -->
+  <dialog id="rr-howto" class="rr-modal" aria-labelledby="rr-howto-title">
+    <button type="button" class="rr-modal-close" data-close aria-label="Close"><svg width="1em" height="1em" viewBox="0 0 16 16" aria-hidden="true" focusable="false" style="vertical-align:-0.125em" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4l8 8M12 4l-8 8"/m/></svg></button>
+    <h2 id="rr-howto-title">HOW TO PLAY</h2>
+    <div class="rr-howto">
+      <span><span class="only-keys"><kbd><svg width="1em" height="1em" viewBox="0 0 16 16" aria-hidden="true" focusable="false" style="vertical-align:-0.125em" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8H3M7 4L3 8l4 4"/m/></svg></kbd><kbd><svg width="1em" height="1em" viewBox="0 0 16 16" aria-hidden="true" focusable="false" style="vertical-align:-0.125em" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"/m/></svg></kbd></span><span class="only-touch">Tap left / right</span></span><span>Turn around the tunnel wall</span>
+      <span><span class="only-keys"><kbd>Space</kbd></span><span class="only-touch">Tap the middle</span></span><span>Switch color: blue <span class="rr-swap"><svg width="1em" height="1em" viewBox="0 0 16 16" aria-hidden="true" focusable="false" style="vertical-align:-0.125em" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5h11M10 2l3 3-3 3M14 11H3M6 8l-3 3 3 3"/m/></svg></span> pink</span>
+      <span class="only-keys"><kbd>P</kbd> <kbd>M</kbd></span><span class="only-keys">Pause · mute</span>
     </div>
-  </div>
+    <ul class="rr-rules">
+      <li><b style="--c: #19e6ff">Gates</b> come in blue and pink, and only let you through if you're the same color. Watch the next gate on your side of the tunnel and switch color before you reach it: a match lets you through and plays a chord, a mismatch costs a life. Switch right on the beat for a PERFECT.</li>
+      <li><b style="--c: #ffe58a">Gold notes</b> are the song's melody. Collect one and it plays; miss it and the music has a gap. Higher notes sit further to the right.</li>
+      <li><b style="--c: #ff4a1c">Blocks and holes</b> cost a life. Turn around them.</li>
+      <li><b style="--c: #ffd60a">Groove</b> rises as you play well. Each level adds an instrument (bass, chords, chimes, overdrive) and raises your score multiplier. A hit takes one away.</li>
+      <li><b style="--c: #fff">Pickups</b>: the prism makes you invincible for a few seconds, so every gate lets you through (the game stops for a moment when you grab it, your rings turn rainbow, and a countdown shows when it ends and which color you'll be); the heart gives back a life.</li>
+    </ul>
+    <ul class="rr-rules rr-zone-rules">
+      <li><b style="--c: #a8e8ff">Crystal Caverns</b> blocks spin into place.</li>
+      <li><b style="--c: #ffb627">Solar Dunes</b> gates swap color every beat until the last one.</li>
+      <li><b style="--c: #3ddc84">Hyperspace</b> has holes in the tunnel wall.</li>
+    </ul>
+    <button type="button" class="rr-btn rr-btn-play" data-close>GOT IT</button>
+  </dialog>
+
 
   <!-- The game: 3D scene (three.js) and a soundtrack synthesized in the browser. -->
   <script type="module">
@@ -218,10 +220,10 @@ layout: null
       startBtn.textContent = "UNAVAILABLE";
     };
     try {
-      const { RhythmRunner } = await import("/m/Rhythm-Runner/game.js?v=1");
+      const { RhythmRunner } = await import("/m/Rhythm-Runner/game.js?v=12");
       window.rrGame = new RhythmRunner();
       startBtn.disabled = false;
-      startBtn.textContent = "▶ PLAY";
+      startBtn.innerHTML = '<svg width="1em" height="1em" viewBox="0 0 16 16" aria-hidden="true" focusable="false" style="vertical-align:-0.125em" fill="currentColor"><path d="M4.5 2.5v11l9-5.5z"/m/></svg> PLAY';
     } catch (error) {
       console.error("Rhythm Runner could not start.", error);
       const noWebGL = /WebGL/i.test(String(error && error.message));
@@ -235,8 +237,9 @@ layout: null
   <script src="/m/firebase-config.js"></script>
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
-    import { getAuth, onAuthStateChanged, updateProfile } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
-    import { getFirestore, doc, getDoc, setDoc, runTransaction, collection, query, where, getDocs } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+    import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+    import { getFirestore, doc, getDoc, runTransaction } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+    import { syncLeaderboards } from "/m/auth/leaderboards.js?v=1";
 
     if (!window.CARZZY_FIREBASE_CONFIG) {
       throw new Error("Rhythm Runner Firebase configuration is unavailable.");
@@ -247,33 +250,35 @@ layout: null
     const db = getFirestore(app);
 
     const LEGACY_SCORE_URL = "https://script.google.com/macros/s/AKfycbyUqQ31FsONw4J5ibyvLFzIoSMvcd8qfkFwbc_j-BXEO0S3pTiqARVZ4mOm5C3rI-7sIA/exec";
-    const RR_USERNAME_KEY = "rr_username";
     const RR_LEGACY_IMPORT_KEY = "rr_legacy_imported";
 
-    let username = localStorage.getItem(RR_USERNAME_KEY) || null;
+    // The name comes from the player's account; signed-out players have none.
+    let username = null;
 
     function normalizeLegacyUsername(value) {
       return String(value || "").trim().replace(/m/\s+/g, " ").toLowerCase();
     }
 
+    // Menu line: who is playing, or a note that scores need an account.
     function updateUsernameDisplay() {
-      if (username) {
-        document.getElementById("usernameDisplay").innerText = "Playing as " + username;
-        document.getElementById("changeUsernameBtn").style.display = "inline";
+      const display = document.getElementById("usernameDisplay");
+      const account = document.getElementById("rr-account");
+      const user = auth.currentUser;
+      if (user && !user.isAnonymous) {
+        display.textContent = username ? "Playing as " + username : "";
+        account.hidden = true;
+        account.textContent = "";
       } else {
-        document.getElementById("usernameDisplay").innerText = "";
-        document.getElementById("changeUsernameBtn").style.display = "none";
+        display.textContent = "";
+        account.textContent = "";
+        account.append("Scores are only saved when you're signed in. ");
+        const link = document.createElement("a");
+        link.href = "/m/auth/sign-in/";
+        link.textContent = "Sign in";
+        link.addEventListener("click", () => sessionStorage.setItem("prevPage", window.location.href));
+        account.append(link);
+        account.hidden = false;
       }
-    }
-
-    function askForUsername() {
-      document.getElementById("usernamePrompt").style.display = "block";
-      document.getElementById("usernameInput").value = username || "";
-      document.getElementById("usernameInput").focus();
-    }
-
-    function closeUsernamePrompt() {
-      document.getElementById("usernamePrompt").style.display = "none";
     }
 
     async function loadAuthUsername() {
@@ -283,7 +288,6 @@ layout: null
         const profile = profileSnap.data();
         if (profile && typeof profile.username === "string" && profile.username.trim()) {
           username = profile.username.trim();
-          localStorage.setItem(RR_USERNAME_KEY, username);
           return username;
         }
       } catch (error) {
@@ -291,7 +295,6 @@ layout: null
       }
       if (auth.currentUser.displayName) {
         username = auth.currentUser.displayName.trim();
-        localStorage.setItem(RR_USERNAME_KEY, username);
       }
       return username;
     }
@@ -305,6 +308,7 @@ layout: null
         if (!response.ok) return;
         const rows = await response.json();
         const normalizedCurrent = normalizeLegacyUsername(username);
+        let imported = false;
 
         for (const row of Array.isArray(rows) ? rows : []) {
           const legacyName = String(row && row.username || "").trim();
@@ -313,8 +317,10 @@ layout: null
 
           const score = Number(row.score);
           if (!Number.isFinite(score) || score <= 0) continue;
-          await submitScore(username, score);
+          const result = await submitScore(username, score);
+          if (result && result.record) imported = true;
         }
+        if (imported) syncLeaderboards(auth.currentUser);
 
         sessionStorage.setItem(RR_LEGACY_IMPORT_KEY, "1");
       } catch (error) {
@@ -322,142 +328,22 @@ layout: null
       }
     }
 
-    async function saveUsernameInAuthSystem(value) {
-      const nextUsername = value.trim();
-      if (!nextUsername) return null;
-
-      if (auth.currentUser) {
-        const usernamesRef = collection(db, "usernames");
-        const lower = nextUsername.toLowerCase();
-        const nameQuery = query(usernamesRef, where("usernameLower", "==", lower));
-        const matches = await getDocs(nameQuery);
-        const isTakenByAnotherUser = matches.docs.some((docSnap) => docSnap.id !== auth.currentUser.uid && docSnap.data().uid !== auth.currentUser.uid);
-
-        if (isTakenByAnotherUser) {
-          throw new Error("taken");
-        }
-
-        await setDoc(doc(db, "usernames", auth.currentUser.uid), {
-          uid: auth.currentUser.uid,
-          guest: false,
-          username: nextUsername,
-          usernameLower: lower
-        }, { merge: true });
-
-        await updateProfile(auth.currentUser, { displayName: nextUsername });
-      }
-
-      username = nextUsername;
-      localStorage.setItem(RR_USERNAME_KEY, username);
-      return username;
-    }
-
-    document.getElementById("saveUsernameBtn").onclick = async () => {
-      const input = document.getElementById("usernameInput").value.trim();
-
-      if (input.toUpperCase() === "RR") {
-        username = null;
-        localStorage.removeItem(RR_USERNAME_KEY);
-        localStorage.removeItem("game_token");
-        closeUsernamePrompt();
-        updateUsernameDisplay();
-        return;
-      }
-
-      try {
-        const saved = await saveUsernameInAuthSystem(input);
-        if (!saved) {
-          throw new Error("Username cannot be empty.");
-        }
-
-        closeUsernamePrompt();
-        updateUsernameDisplay();
-        await importLegacyScoresForUser();
-
-        if (input && input.toUpperCase() !== saved.toUpperCase()) {
-          alert("That username could not be used. Your randomly generated username is " + saved + ".");
-        }
-      } catch (error) {
-        const message = error && error.message === "taken"
-          ? "That username is already taken. Please choose another one."
-          : "Your username could not be saved. Check your connection and try again.";
-        console.error("Could not save the Rhythm Runner username.", error);
-        alert(message);
-      }
-    };
-
-    document.getElementById("cancelUsernameBtn").onclick = closeUsernamePrompt;
-
-    document.getElementById("changeUsernameBtn").onclick = () => {
-      askForUsername();
-    };
-
-    document.getElementById("usernamePrompt").addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        document.getElementById("saveUsernameBtn").click();
-      } else if (e.key === "Escape") {
-        closeUsernamePrompt();
-      }
-    });
-
-    // Under-construction gate: only accounts with siteAdmins/{uid} { enabled: true } can play.
-    const ucOverlay = document.getElementById("uc-overlay");
-    const ucMessage = document.getElementById("uc-message");
-    const ucSignIn = document.getElementById("uc-signin");
-    ucSignIn.addEventListener("click", () => {
-      sessionStorage.setItem("prevPage", window.location.href);
-    });
-    // Block game keyboard input while the overlay is showing.
-    window.addEventListener("keydown", (e) => {
-      if (!ucOverlay.hidden) e.stopImmediatePropagation();
-    }, true);
-
-    async function isAdmin(user) {
-      try {
-        const snap = await getDoc(doc(db, "siteAdmins", user.uid));
-        return snap.exists() && snap.data().enabled === true;
-      } catch (error) {
-        console.warn("Could not check admin status.", error);
-        return false;
-      }
-    }
-
-    async function updateConstructionGate(user) {
-      if (!user || user.isAnonymous) {
-        ucMessage.classList.remove("uc-warn");
-        ucMessage.textContent = "Rhythm Runner is being worked on. Sign in with an admin account to play.";
-        ucSignIn.textContent = "SIGN IN";
-        ucSignIn.hidden = false;
-        ucOverlay.hidden = false;
-        return;
-      }
-      if (await isAdmin(user)) {
-        ucOverlay.hidden = true;
-        return;
-      }
-      ucMessage.classList.add("uc-warn");
-      ucMessage.textContent = "You're signed in, but your account is not an admin. Rhythm Runner is only available to admins while it's under construction.";
-      ucSignIn.textContent = "SIGN IN WITH A DIFFERENT ACCOUNT";
-      ucSignIn.hidden = false;
-      ucOverlay.hidden = false;
-    }
-
     onAuthStateChanged(auth, async (user) => {
-      updateConstructionGate(user);
-      if (user) {
+      username = null;
+      updateUsernameDisplay();
+      setBest(null);
+      if (user && !user.isAnonymous) {
+        loadBest(user);
         await loadAuthUsername();
-        await importLegacyScoresForUser();
-      } else {
-        username = localStorage.getItem(RR_USERNAME_KEY) || null;
+        updateUsernameDisplay();
         await importLegacyScoresForUser();
       }
-      updateUsernameDisplay();
     });
 
     updateUsernameDisplay();
 
     // Saves the player's best score to carzzyPlayers/{uid}.RRBest (only ever raises it).
+    // Resolves to { best, record }: record is true when the score beat the old best.
     async function submitScore(name, score) {
       const user = auth.currentUser;
       if (!user) return null;
@@ -466,27 +352,41 @@ layout: null
       return runTransaction(db, async (tx) => {
         const snap = await tx.get(ref);
         const current = snap.exists() && Number.isInteger(snap.data().RRBest) ? snap.data().RRBest : 0;
-        if (newScore <= current) return current;
+        if (newScore <= current) return { best: current, record: false };
         tx.set(ref, { RRBest: newScore }, { merge: true });
-        return newScore;
+        return { best: newScore, record: true };
       });
     }
 
-    // Hooks the game calls (see game.js): ask for a username before the first
-    // run, and save each finished run's score.
+    // The best score shown in the game is the one saved in the database
+    // (carzzyPlayers/{uid}.RRBest). The game listens for "rr-best" events.
+    function setBest(value) {
+      window.rrBridge.best = value;
+      window.dispatchEvent(new CustomEvent("rr-best", { detail: value }));
+    }
+
+    async function loadBest(user) {
+      try {
+        const snap = await getDoc(doc(db, "carzzyPlayers", user.uid));
+        if (auth.currentUser !== user) return;
+        const best = snap.exists() && Number.isInteger(snap.data().RRBest) ? snap.data().RRBest : 0;
+        setBest(best);
+      } catch (error) {
+        console.error("Could not load the Rhythm Runner best score.", error);
+      }
+    }
+
+    // Hooks the game calls (see game.js): the best score, and saving each
+    // finished run's score. Only signed-in players' scores are saved.
     window.rrBridge = {
-      beforeStart() {
-        if (!username) {
-          askForUsername();
-          return false;
-        }
-        return true;
-      },
+      best: null,
       async saveScore(score) {
-        if (!auth.currentUser) return "signed-out";
+        if (!auth.currentUser || auth.currentUser.isAnonymous) return "signed-out";
         try {
-          await submitScore(username, score);
-          return "saved";
+          const result = await submitScore(username, score);
+          if (result && Number.isInteger(result.best)) setBest(result.best);
+          if (result && result.record) syncLeaderboards(auth.currentUser);
+          return result && result.record ? "record" : "saved";
         } catch (error) {
           console.error("Could not save the Rhythm Runner score.", error);
           return "error";
