@@ -666,6 +666,44 @@
     flex: none;
     width: 20px;
     height: 20px;
+    overflow: visible;
+    animation: cz-xp-glow 2.4s ease-in-out infinite;
+}
+
+/* The XP badge: a pulsing glow, a shine that sweeps across it, and two
+   twinkling sparkles. */
+@keyframes cz-xp-glow {
+    0%, 100% { filter: drop-shadow(0 0 3px rgba(107, 255, 230, 0.7)) drop-shadow(0 0 1px rgba(208, 140, 255, 0.8)); }
+    50% { filter: drop-shadow(0 0 7px rgba(107, 255, 230, 1)) drop-shadow(0 0 4px rgba(208, 140, 255, 1)); }
+}
+
+.cz-nav .cz-xp-shine {
+    animation: cz-xp-shine 3s ease-in-out infinite;
+}
+
+@keyframes cz-xp-shine {
+    0%, 50% { transform: translateX(4px) rotate(20deg); }
+    90%, 100% { transform: translateX(34px) rotate(20deg); }
+}
+
+.cz-nav .cz-xp-spark {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: cz-xp-twinkle 2.4s ease-in-out infinite;
+}
+
+.cz-nav .cz-xp-spark-2 {
+    animation-delay: 1.2s;
+}
+
+@keyframes cz-xp-twinkle {
+    0%, 100% { opacity: 0; transform: scale(0.3) rotate(0deg); }
+    45% { opacity: 1; transform: scale(1.15) rotate(45deg); }
+    70% { opacity: 0; transform: scale(0.3) rotate(90deg); }
+}
+
+.cz-xp:hover .cz-xp-icon {
+    animation-duration: 1.2s;
 }
 
 .cz-xp[hidden],
