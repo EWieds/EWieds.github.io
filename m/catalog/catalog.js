@@ -37,6 +37,13 @@ var PROJECTS = [
         tags: ['Singleplayer', 'Multiplayer']
     },
     {
+        id: 'football', img: '/m/images/football.jpg?v=2',
+        title: 'Football', url: '/m/football/',
+        cats: ['games'], kind: 'Sports', soon: true,
+        desc: 'A 3D football game. Call plays, then lead your team through a season of the CFL, the Carzzy Football League.',
+        tags: ['3D', 'Sports']
+    },
+    {
         id: 'decrossybus', img: '/m/images/decrossybus.jpg',
         title: 'DeCrossyBus', url: '/m/DeCrossyBus/',
         cats: ['games'], kind: 'Arcade',
