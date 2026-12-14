@@ -1,21 +1,41 @@
 // Menu screens: main menu, quick game setup, season (setup, hub, draft), postgame, profile, settings, help.
-import { h, mount, clear, toast, ovrBadge, ovrColor, seg } from "./dom.js";
+import { h, mount, clear, toast, ovrBadge, ovrColor, seg, confirmModal, shareCodeModal } from "./dom.js";
 import { TEAMS, DIFFICULTIES, WEATHERS, makeTeam, teamRatings, overall, fullName, shortName, ATTR_NAMES, KEY_ATTRS } from "../engine/data.js";
 import { makeLogoDataURL } from "../render/textures.js";
+import { SHAPES, EMBLEMS, logoOf, logoImageReady, loadLogoImage } from "../render/logos.js";
+import { LESSONS } from "../tutorial.js";
+import { uploadLogo, deleteLogos, canUploadLogos, uploadedLogoOf, checkLogoFile, LOGO_UPLOAD_HELP } from "../logo-upload.js";
+import { cropLogo } from "./crop.js";
+import { validateTeamIdentity, tidyName, LIMITS } from "../engine/names.js";
 import {
-  ACHIEVEMENTS, UNLOCKS, FIELD_STYLES, isUnlocked, levelProgress, xpForLevel, resetProfile, saveProfile, loadSeason, deleteSeason,
+  ACHIEVEMENTS, UNLOCKS, FIELD_STYLES, isUnlocked, levelProgress, xpForLevel, resetProfile, saveProfile, DEFAULT_SETTINGS, loadSeason, deleteSeason,
 } from "../engine/progress.js";
 import * as S from "../engine/season.js";
 import { fmtClock } from "../engine/util.js";
 import { icon } from "./icons.js";
+import { cleanCode } from "../online.js";
+import {
+  customChoices, buildCustomTeam, teamsClash, newSavedKey, MAX_SAVED_TEAMS, CUSTOM_PREFIX, onlineIdentity, lookOfPick, checkIdentity,
+} from "../custom-teams.js";
 
 const logoCache = new Map();
 export function logo(team, size = 96) {
   const t = team.abbr ? team : { ...team, abbr: team.id };
-  const k = `${t.id}|${size}`;
+  const L0 = logoOf(t);
+  const k = JSON.stringify([t.id, t.abbr, t.city, t.name, t.primary, t.secondary, t.accent, L0, L0.url ? logoImageReady(L0.url) : 0, size]);
   if (!logoCache.has(k)) logoCache.set(k, makeLogoDataURL(t, size));
   return h("img", { src: logoCache.get(k), width: size, height: size, alt: t.abbr });
 }
+
+// Team colors offered in the team editor.
+const PALETTE = [
+  "#111111", "#3d4249", "#8a9099", "#f2f2f2", "#7a1f2b", "#b5121b", "#e8641e", "#f28c28", "#d4af37", "#fbd14b",
+  "#1f5f3a", "#2e8b57", "#6cc04a", "#00838f", "#2fb7c9", "#1d6fb8", "#1b2a4a", "#4b2a7b", "#7a4fd6", "#c2185b",
+  "#ff7b5c", "#4e3220", "#a9743c", "#e9d8b4",
+];
+
+// The built-in clubs other than `id`, for name and abbreviation clash checks.
+const leagueDefaults = (id) => TEAMS.filter((t) => t.id !== id).map((t) => ({ ...t, abbr: t.id }));
 
 const TIMES = [{ id: "day", name: "Day" }, { id: "dusk", name: "Dusk" }, { id: "night", name: "Night" }];
 const QTRS = [2, 3, 4, 5, 8].map((v) => ({ id: v, name: `${v} min` }));
@@ -43,6 +63,7 @@ export class Screens {
 
   show(name, arg) {
     this.cur = name;
+    this.renderLobby = null;
     this.keyHandler = null;
     clear(this.root);
     this.root.classList.remove("hidden");
@@ -86,10 +107,13 @@ export class Screens {
     const seasonSub = saved ? `Continue: Year ${saved.year} · ${S.teamName(saved, saved.userTeam)} (${S.recordOf(saved, saved.userTeam)})` : "Lead a franchise through a season, playoffs and the draft";
     const buttons = [
       mb("ball", "Quick Game", "Pick two teams and play a single game", () => this.show("quick")),
+      mb("globe", "Online Multiplayer", "Play a friend or a random opponent online", () => this.show("online")),
       mb("trophy", saved ? "Continue CFL Season" : "CFL Season", seasonSub, () => (saved ? this.app.openSeason(saved) : this.show("seasonNew"))),
       saved ? mb("plus", "New Season", "Start a new franchise (replaces your save)", () => this.show("seasonNew")) : null,
+      saved ? mb("trash", "Delete Season", "Erase your saved franchise for good", () => this.confirmDeleteSeason("main")) : null,
       mb("user", "Coach Profile", "Level, achievements, records and unlocks", () => this.show("profile")),
       mb("gear", "Settings", "Audio, camera, graphics, gameplay", () => this.show("settings")),
+      mb("target", "Tutorial", "Learn to play step by step, on the field", () => this.show("tutorial")),
       mb("help", "How to Play", "Controls and tips", () => this.show("help")),
     ].filter(Boolean);
     const coach = h("div", { class: "panel coachbox" },
@@ -114,38 +138,97 @@ export class Screens {
   scr_quick() {
     const st = this.profile.settings;
     const q = this.quick || (this.quick = { user: "LV", opp: "BOS", home: true, difficulty: st.difficulty ?? 1, qtr: st.quarterMin ?? 4, weather: "random", time: "random" });
-    const ids = TEAMS.map((t) => t.id);
+    const P = this.profile;
+    const choices = customChoices(P, this.app.league || loadSeason());
+    const ids = [...TEAMS.map((t) => t.id), ...choices.map((c) => c.key)];
+    const choiceOf = (key) => choices.find((c) => c.key === key);
     const teams = new Map();
-    const team = (id) => { if (!teams.has(id)) teams.set(id, makeTeam(TEAMS.find((t) => t.id === id))); return teams.get(id); };
+    const team = (key) => {
+      if (!teams.has(key)) {
+        const c = choiceOf(key);
+        teams.set(key, c ? buildCustomTeam(c) : makeTeam(TEAMS.find((t) => t.id === key)));
+      }
+      return teams.get(key);
+    };
+    const lookOf = (key) => { const T = team(key); return { abbr: T.abbr || T.id, name: T.name }; };
+    const clash = (a, b) => a === b || teamsClash(lookOf(a), lookOf(b));
+    // a custom team that's gone (deleted, or the season was) falls back to a club
+    if (!ids.includes(q.user)) q.user = "LV";
+    if (!ids.includes(q.opp)) q.opp = "BOS";
+    if (clash(q.user, q.opp)) q.opp = ids.find((i) => !clash(q.user, i));
     const picker = (key, label) => {
       const box = h("div", { class: "teampick" });
       const render = () => {
         const T = team(q[key]);
         const R = teamRatings(T);
+        const c = choiceOf(q[key]);
         mount(box,
           h("button", { class: "arrow", "aria-label": "Previous team", on: { click: () => cycle(-1) } }, icon("chevL")),
           logo(T, 78),
-          h("div", { class: "grow" }, h("div", { class: "muted small" }, label), h("div", { class: "tname" }, T.city, h("br"), T.name),
+          h("div", { class: "grow" }, h("div", { class: "muted small" }, label, c ? h("span", { class: "tag", style: { marginLeft: "6px" } }, c.source) : null),
+            h("div", { class: "tname" }, T.city, h("br"), T.name),
             h("div", { class: "ratings" }, h("span", null, "OVR ", h("b", { style: { color: ovrColor(R.ovr) } }, R.ovr)), h("span", null, "OFF ", h("b", null, R.off)), h("span", null, "DEF ", h("b", null, R.def)))),
           h("button", { class: "arrow", "aria-label": "Next team", on: { click: () => cycle(1) } }, icon("chevR")));
       };
       const cycle = (d) => {
+        const other = q[key === "user" ? "opp" : "user"];
         let i = ids.indexOf(q[key]);
-        do { i = (i + d + ids.length) % ids.length; } while (ids[i] === q[key === "user" ? "opp" : "user"]);
+        do { i = (i + d + ids.length) % ids.length; } while (clash(ids[i], other));
         q[key] = ids[i];
         this.audio.ui("move");
         render();
+        renderCustom();
       };
       render();
       box.cycle = cycle;
       return box;
     };
     const pu = picker("user", "YOUR TEAM"), po = picker("opp", "OPPONENT");
+    // Custom teams: make one, or edit or delete the one picked as your team.
+    const customBox = h("div", { class: "row", style: { marginTop: "12px", alignItems: "center", flexWrap: "wrap", maxWidth: "760px" } });
+    const newLook = { id: S.CUSTOM_TEAM_ID, city: "", name: "", abbr: "", primary: "#1d3557", secondary: "#f1faee", accent: "#e63946", logo: { shape: "shield", emblem: "letters" } };
+    const saved = () => P.customTeams || (P.customTeams = []);
+    const editTeam = (entry) => this.openTeamEditor({
+      title: entry ? "Edit your custom team" : "Create a custom team",
+      team: entry ? { ...newLook, ...entry.identity } : newLook,
+      // names and abbreviations can't repeat the clubs' or your other custom teams'
+      others: [...leagueDefaults(null), ...saved().filter((c) => c !== entry).map((c) => c.identity)],
+      original: null,
+      save: (v) => {
+        if (entry) entry.identity = v;
+        else { const k = newSavedKey(); saved().push({ key: k, identity: v }); q.user = CUSTOM_PREFIX + k; }
+        saveProfile(P);
+      },
+      reset: () => {},
+      back: () => this.show("quick"),
+    });
+    const renderCustom = () => {
+      const c = choiceOf(q.user);
+      const entry = c?.saved ? saved().find((x) => x.key === c.saved) : null;
+      const full = saved().length >= MAX_SAVED_TEAMS;
+      mount(customBox,
+        h("button", { class: "btn", disabled: full, title: full ? `You can keep up to ${MAX_SAVED_TEAMS} custom teams. Delete one to make another.` : null, on: { click: () => { this.audio.ui("confirm"); editTeam(null); } } }, icon("plus"), " Create custom team"),
+        entry ? h("button", { class: "btn", on: { click: () => { this.audio.ui("confirm"); editTeam(entry); } } }, icon("gear"), ` Edit ${entry.identity.name}`) : null,
+        entry ? h("button", { class: "btn danger", on: { click: async () => {
+          if (!(await confirmModal(`Delete the ${entry.identity.city} ${entry.identity.name}?`, "This custom team will be gone for good.", { ok: "Delete team", danger: true }))) return;
+          deleteLogos(uploadedLogoOf(entry.identity));
+          P.customTeams = saved().filter((x) => x !== entry);
+          saveProfile(P);
+          q.user = "LV";
+          this.audio.ui("back");
+          this.show("quick");
+        } } }, icon("trash"), " Delete") : null,
+        h("span", { class: "small muted" }, c?.season ? "Your season team plays with its season roster. Edit it from your season."
+          : choices.length ? "Custom teams are in the team lists above, after the league's clubs. You can also use them online."
+          : "Make your own team with its own name, colors and logo. You can also use it online."));
+    };
+    renderCustom();
     const diffOpts = DIFFICULTIES.map((d) => ({ id: d.id, name: d.name, disabled: d.id === 3 && !isUnlocked(this.profile, "legend"), title: d.id === 3 && !isUnlocked(this.profile, "legend") ? "Unlocks at coach level 4" : d.desc }));
     const diffDesc = h("div", { class: "small muted" }, DIFFICULTIES[q.difficulty].desc);
     const el = h("div", { class: "screen dim" },
       h("div", { class: "topbar" }, this.back("Main Menu"), h("h1", null, "Quick Game")),
       h("div", { class: "row", style: { alignItems: "center", flexWrap: "wrap" } }, pu, h("div", { class: "vs" }, "VS"), po),
+      customBox,
       h("div", { class: "panel", style: { marginTop: "18px", maxWidth: "760px" } },
         h("div", { class: "opt" }, h("label", null, "Venue"), seg([{ id: true, name: "Home" }, { id: false, name: "Away" }], q.home, (v) => { q.home = v; }, { audio: this.audio })),
         h("div", { class: "opt" }, h("label", null, "Difficulty"), seg(diffOpts, q.difficulty, (v) => { q.difficulty = v; diffDesc.textContent = DIFFICULTIES[v].desc; }, { audio: this.audio })),
@@ -161,7 +244,9 @@ export class Screens {
       self.audio.ui("confirm");
       const weather = q.weather === "random" ? pickWeather() : q.weather;
       const time = q.time === "random" ? ["day", "day", "dusk", "night"][Math.floor(Math.random() * 4)] : q.time;
-      const me = team(q.user), them = team(q.opp);
+      // each side gets its own team copy; two custom teams get different ids
+      const make = (key, id) => { const c = choiceOf(key); return c ? buildCustomTeam(c, id) : makeTeam(TEAMS.find((t) => t.id === key)); };
+      const me = make(q.user, "CUS"), them = make(q.opp, "CU2");
       self.app.startMatch({
         mode: "quick", home: q.home ? me : them, away: q.home ? them : me, user: q.home ? 0 : 1,
         difficulty: q.difficulty, qtrMin: q.qtr, weather, time, playoff: true,
@@ -177,26 +262,241 @@ export class Screens {
     };
   }
 
+  // ---------------------------------------------------------------- online multiplayer
+  scr_online() {
+    const status = h("div", { class: "small muted", role: "status", "aria-live": "polite", style: { minHeight: "1.4em", marginTop: "12px" } });
+    const codeIn = h("input", { type: "text", maxlength: "5", placeholder: "CODE", "aria-label": "Game code", autocomplete: "off", spellcheck: "false",
+      style: { width: "120px", fontFamily: "var(--head)", fontSize: "22px", letterSpacing: "4px", textTransform: "uppercase", padding: "8px 10px", background: "var(--panel2)", color: "var(--ink)", border: "1px solid var(--line)", borderRadius: "4px" } });
+    let busy = false;
+    const run = async (how, label) => {
+      if (busy) return;
+      const code = cleanCode(codeIn.value);
+      if (how === "join" && code.length !== 5) { status.textContent = "Enter the 5-character code your friend sees."; return; }
+      busy = true;
+      status.textContent = label;
+      for (const b of btns) b.disabled = true;
+      const res = await this.app.goOnline(how, code);
+      busy = false;
+      if (this.cur !== "online") return;
+      for (const b of btns) b.disabled = false;
+      status.textContent = res === "none" ? "No open game with that code. Check it and try again." : res === "error" ? "Couldn't connect. Check your connection and try again." : "";
+    };
+    const mb = (ico, title, sub, fn) => h("button", { class: "mbtn", on: { click: () => { this.audio.ui("confirm"); fn(); } } },
+      h("span", { class: "ico" }, icon(ico)), h("span", null, title, h("small", null, sub)));
+    const btns = [
+      mb("dice", "Find an Opponent", "Play whoever else is looking for a game", () => run("find", "Looking for an opponent...")),
+      mb("ticket", "Create a Private Game", "Get a code to send to a friend", () => run("create", "Creating your game...")),
+    ];
+    const joinBtn = h("button", { class: "btn primary", on: { click: () => { this.audio.ui("confirm"); run("join", "Joining..."); } } }, "Join");
+    btns.push(joinBtn);
+    codeIn.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); joinBtn.click(); } });
+    const el = h("div", { class: "screen dim" },
+      h("div", { class: "topbar" }, this.back("Main Menu"), h("h1", null, "Online Multiplayer")),
+      h("div", { class: "menu" }, btns[0], btns[1]),
+      h("div", { class: "panel", style: { marginTop: "14px", width: "340px", boxSizing: "border-box" } },
+        h("div", { class: "muted small", style: { marginBottom: "8px" } }, "JOIN A FRIEND'S GAME"),
+        h("div", { class: "row", style: { alignItems: "center" } }, codeIn, joinBtn)),
+      status,
+      h("div", { class: "small muted", style: { marginTop: "18px", maxWidth: "520px" } },
+        "Each of you picks a team and plays it: call your plays and control your players while your opponent does the same. The host's team plays at home, and the host's controls are slowed to match the connection delay so neither player reacts faster. Online games count toward your coach record and XP."));
+    this.root.appendChild(el);
+    this.menuNav(btns.slice(0, 2));
+    const nav = this.keyHandler;
+    this.keyHandler = (code) => {
+      if (code === "Escape") { this.show("main"); return true; }
+      if (document.activeElement === codeIn) return false;
+      return nav(code);
+    };
+  }
+
+  scr_onlineLobby() {
+    const app = this.app;
+    const room = app.room;
+    if (!room) { this.show("online"); return; }
+    // Your custom teams can be picked here too (made in Quick Game or a season); they play with an average roster.
+    const choices = customChoices(this.profile, app.league || loadSeason());
+    const ids = [...TEAMS.map((t) => t.id), ...choices.map((c) => c.key)];
+    const choiceOf = (key) => choices.find((c) => c.key === key);
+    const pickOf = (key) => { const c = choiceOf(key); return c ? onlineIdentity(c.identity) : key; };
+    const teams = new Map();
+    // the team a pick shows (a built-in club's id, or a custom team's look)
+    const teamOfPick = (pick) => {
+      const k = typeof pick === "string" ? pick : JSON.stringify(pick);
+      if (!teams.has(k)) {
+        const ident = typeof pick === "string" ? null : checkIdentity(pick);
+        const d = typeof pick === "string" ? TEAMS.find((t) => t.id === pick) : null;
+        teams.set(k, d ? makeTeam(d) : ident ? buildCustomTeam({ identity: ident }) : null);
+        // show an uploaded logo once its picture has loaded
+        const url = ident && uploadedLogoOf(ident);
+        if (url) loadLogoImage(url).then((ok) => { if (ok) render(); });
+      }
+      return teams.get(k);
+    };
+    const oppLook = () => lookOfPick(room.opponentPick);
+    const clashes = (key) => teamsClash(lookOfPick(pickOf(key)), oppLook());
+    const choose = (key) => { this.lobbyPick = key; room.myKey = key; if (this.quick) this.quick.user = key; room.setPick(pickOf(key)); };
+    // start on a team; a guest avoids the host's
+    if (!room.myPick || !ids.includes(room.myKey)) {
+      let key = (this.quick && this.quick.user) || "LV";
+      if (!ids.includes(key)) key = "LV";
+      if (clashes(key)) key = ids.find((i) => !clashes(i));
+      choose(key);
+    } else this.lobbyPick = room.myKey;
+    const leave = () => { this.audio.ui("back"); app.leaveOnline(); this.show("online"); };
+    // the player's profile picture, or the first letter of their name
+    const avatar = (name, photo) => {
+      const box = h("span", { class: "lobby-avatar", "aria-hidden": "true", style: { display: "inline-flex", alignItems: "center", justifyContent: "center", width: "26px", height: "26px", borderRadius: "50%", overflow: "hidden", background: "var(--panel)", border: "1px solid var(--line)", fontSize: "13px", fontWeight: 800, flex: "none", textTransform: "uppercase" } });
+      const initial = () => { box.textContent = (name || "?").charAt(0); };
+      if (photo) {
+        const img = h("img", { src: photo, alt: "", referrerpolicy: "no-referrer", width: 26, height: 26, style: { width: "100%", height: "100%", objectFit: "cover" } });
+        img.addEventListener("error", () => { img.remove(); initial(); });
+        box.appendChild(img);
+      } else initial();
+      return box;
+    };
+    const card = (T, label, name, arrows, tag, photo) => h("div", { class: "teampick" },
+      arrows ? h("button", { class: "arrow", "aria-label": "Previous team", on: { click: () => cycle(-1) } }, icon("chevL")) : null,
+      T ? logo(T, 78) : h("div", { style: { width: "78px", height: "78px" } }),
+      h("div", { class: "grow" }, h("div", { class: "muted small" }, label, T && tag ? h("span", { class: "tag", style: { marginLeft: "6px" } }, tag) : null), h("div", { style: { fontWeight: 800, margin: "4px 0", display: "flex", alignItems: "center", gap: "8px" } }, avatar(name, photo), name),
+        T ? h("div", { class: "tname" }, T.city, h("br"), T.name) : h("div", { class: "muted" }, "Picking a team..."),
+        T ? (() => { const R = teamRatings(T); return h("div", { class: "ratings" }, h("span", null, "OVR ", h("b", { style: { color: ovrColor(R.ovr) } }, R.ovr)), h("span", null, "OFF ", h("b", null, R.off)), h("span", null, "DEF ", h("b", null, R.def))); })() : null),
+      arrows ? h("button", { class: "arrow", "aria-label": "Next team", on: { click: () => cycle(1) } }, icon("chevR")) : null);
+    const cycle = (d) => {
+      let i = ids.indexOf(this.lobbyPick);
+      do { i = (i + d + ids.length) % ids.length; } while (clashes(ids[i]));
+      this.audio.ui("move");
+      choose(ids[i]);
+      if (room.myReady) room.setReady(false);
+      render();
+    };
+    const box = h("div");
+    const render = () => {
+      if (this.cur !== "onlineLobby" || app.room !== room) return;
+      const opp = room.opponentUid;
+      const code = room.code;
+      const rows = [];
+      if (!opp) {
+        rows.push(h("div", { class: "panel", style: { maxWidth: "560px", textAlign: "center" } },
+          code ? [h("div", { class: "muted small" }, "GAME CODE"),
+            h("div", { style: { fontFamily: "var(--head)", fontSize: "54px", letterSpacing: "10px", margin: "4px 0" } }, code),
+            h("div", { class: "small muted" }, "Send this code to a friend. They pick Online Multiplayer, then Join."),
+            h("button", { class: "btn primary", style: { marginTop: "12px" }, on: { click: () => { this.audio.ui("confirm"); shareCodeModal(code); } } }, icon("share"), " Share")]
+            : h("div", null, "Looking for an opponent..."),
+          h("div", { class: "small muted", style: { marginTop: "10px" } }, "Waiting for another player to join.")));
+      } else {
+        const mineDup = clashes(this.lobbyPick);
+        const oppPick = room.opponentPick;
+        rows.push(h("div", { class: "row", style: { alignItems: "center", flexWrap: "wrap" } },
+          card(teamOfPick(pickOf(this.lobbyPick)), room.isHost ? "YOU · HOME" : "YOU · AWAY", room.name, true, choiceOf(this.lobbyPick) ? "Custom" : null, room.myPhoto),
+          h("div", { class: "vs" }, "VS"),
+          card(oppPick ? teamOfPick(oppPick) : null, room.isHost ? "OPPONENT · AWAY" : "OPPONENT · HOME", room.opponentName, false, oppPick && typeof oppPick !== "string" ? "Custom" : null, room.opponentPhoto)));
+        rows.push(h("div", { class: "small muted", style: { marginTop: "8px", maxWidth: "760px" } }, choices.length
+          ? "Your custom teams come after the league's clubs. Online they play with an average roster."
+          : "Make a custom team in Quick Game or a season to play as it here."));
+        const qtr = room.isHost
+          ? seg(QTRS, room.qtrMin, (v) => { room.setQtr(v); if (room.myReady) room.setReady(false); }, { audio: this.audio })
+          : h("b", null, `${room.qtrMin} min`);
+        rows.push(h("div", { class: "panel", style: { marginTop: "16px", maxWidth: "760px" } },
+          h("div", { class: "opt" }, h("label", null, "Quarter length"), qtr),
+          h("div", { class: "small muted", style: { marginTop: "6px" } }, room.isHost ? "You're the host: you set the quarter length." : "The host sets the quarter length. Weather and kickoff time are random.")));
+        const readyBtn = h("button", { class: "btn primary", disabled: mineDup, style: { fontSize: "18px", padding: "14px 34px" }, on: { click: () => { this.audio.ui("confirm"); room.setReady(!room.myReady); } } },
+          room.myReady ? "NOT READY" : "READY ", room.myReady ? null : icon("play"));
+        const msg = mineDup ? "You can't both play the same team. Pick another one."
+          : room.myReady && room.opponentReady ? "Kicking off..."
+          : room.myReady ? `Waiting for ${room.opponentName} to get ready...`
+          : room.opponentReady ? `${room.opponentName} is ready.` : "Pick your team, then press Ready.";
+        rows.push(h("div", { class: "row", style: { marginTop: "18px", alignItems: "center" } }, readyBtn, h("span", { class: "muted small", role: "status" }, msg)));
+        rows.push(h("div", { class: "small muted", style: { marginTop: "10px" } },
+          room.linkKind === "direct" ? "Connected directly to your opponent." : "Connected through the Carzzy Apps server."));
+      }
+      mount(box, ...rows);
+    };
+    this.renderLobby = render;
+    const el = h("div", { class: "screen dim" },
+      h("div", { class: "topbar" }, h("button", { class: "back", on: { click: leave } }, icon("left"), " Leave"), h("h1", null, "Online Game")),
+      box);
+    this.root.appendChild(el);
+    render();
+    this.keyHandler = (code) => {
+      if (code === "Escape") { leave(); return true; }
+      if (!room.opponentUid) return false;
+      if (code === "ArrowLeft") { cycle(-1); return true; }
+      if (code === "ArrowRight") { cycle(1); return true; }
+      if (code === "Enter") { if (room.myReady || !clashes(this.lobbyPick)) room.setReady(!room.myReady); return true; }
+      return false;
+    };
+  }
+
   // ---------------------------------------------------------------- season setup
   scr_seasonNew() {
     const st = this.profile.settings;
-    const cfg = { team: "NSH", difficulty: st.difficulty ?? 1, qtr: st.quarterMin ?? 4, length: "short" };
+    const cfg = this.seasonCfg || (this.seasonCfg = { team: "NSH", difficulty: st.difficulty ?? 1, qtr: st.quarterMin ?? 4, length: "short", identity: null, customDiv: "East", useCustom: false });
     const grid = h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))", gap: "10px" } });
     const prev = new Map();
+    // A custom team is an extra team in the league (S.createLeague's `custom`).
+    // Creating or editing it has its own box, first in the list.
+    const custom = h("div", { class: "card", style: { display: "flex", flexDirection: "column", gap: "6px", justifyContent: "center", borderStyle: "dashed" } });
+    let customCard = null;
+    const pick = (id, useCustom) => {
+      cfg.team = id; cfg.useCustom = useCustom; this.audio.ui("click"); renderCustom();
+    };
+    const highlight = () => {
+      cards.forEach((x) => { x.style.borderColor = !cfg.useCustom && x.dataset.id === cfg.team ? "#ffd23f" : ""; });
+      if (customCard) customCard.style.borderColor = cfg.useCustom ? "#ffd23f" : "";
+    };
+    const newLook = { id: S.CUSTOM_TEAM_ID, city: "", name: "", abbr: "", primary: "#1d3557", secondary: "#f1faee", accent: "#e63946", logo: { shape: "shield", emblem: "letters" } };
+    const renderCustom = () => {
+      const ident = cfg.identity;
+      if (!ident) cfg.useCustom = false;
+      if (customCard) { customCard.remove(); customCard = null; }
+      if (ident) {
+        const T = { ...makeTeam(S.customTeamDef(ident, cfg.customDiv)), ...ident };
+        const R = teamRatings(T);
+        customCard = h("div", { class: "card clickable", style: { cursor: "pointer", display: "flex", gap: "10px", alignItems: "center" }, on: { click: () => pick(cfg.team, true) } },
+          logo(T, 52), h("div", null,
+            h("div", { style: { fontWeight: 800 } }, `${ident.city} ${ident.name}`),
+            h("div", { class: "small muted" }, "Custom · ", `${cfg.customDiv} · OVR `, h("b", { style: { color: ovrColor(R.ovr) } }, R.ovr), ` · OFF ${R.off} · DEF ${R.def}`),
+            h("div", { class: "small muted" }, "New team: train and draft to build it up")));
+        grid.prepend(customCard);
+      }
+      grid.prepend(custom);
+      highlight();
+      const edit = () => this.openTeamEditor({
+        title: ident ? "Edit your custom team" : "Create a custom team",
+        team: ident ? { ...newLook, ...ident } : newLook,
+        others: leagueDefaults(null),
+        original: null,
+        save: (v) => {
+          const old = uploadedLogoOf(cfg.identity);
+          if (old && old !== uploadedLogoOf(v)) deleteLogos(old);
+          cfg.identity = v; cfg.useCustom = true;
+        },
+        reset: () => {},
+        back: () => this.show("seasonNew"),
+      });
+      mount(custom,
+        h("button", { class: "btn", style: { alignSelf: "flex-start" }, on: { click: edit } }, icon("gear"), ident ? " Edit custom team" : " Create custom team"),
+        ident ? h("div", { class: "opt" }, h("label", null, "Division"), seg([{ id: "East", name: "East" }, { id: "West", name: "West" }], cfg.customDiv, (v) => { cfg.customDiv = v; renderCustom(); }, { audio: this.audio })) : null,
+        ident ? h("button", { class: "btn", style: { alignSelf: "flex-start" }, on: { click: () => { deleteLogos(uploadedLogoOf(cfg.identity)); cfg.identity = null; this.audio.ui("back"); renderCustom(); } } }, "Remove custom team")
+          : h("span", { class: "small muted" }, "Optional: add your own team to the league. It starts as an average-to-weak team, and you build it up with training and the draft."));
+    };
     const cards = TEAMS.map((d) => {
       const T = makeTeam(d);
       prev.set(d.id, T);
       const R = teamRatings(T);
-      const c = h("div", { class: "card clickable", style: { cursor: "pointer", display: "flex", gap: "10px", alignItems: "center", borderColor: d.id === cfg.team ? "#ffd23f" : "" }, on: { click: () => { cfg.team = d.id; this.audio.ui("click"); cards.forEach((x) => { x.style.borderColor = x.dataset.id === cfg.team ? "#ffd23f" : ""; }); } } },
+      const c = h("div", { class: "card clickable", style: { cursor: "pointer", display: "flex", gap: "10px", alignItems: "center" }, on: { click: () => pick(d.id, false) } },
         logo(T, 52), h("div", null, h("div", { style: { fontWeight: 800 } }, `${d.city} ${d.name}`), h("div", { class: "small muted" }, `${d.div} · OVR `, h("b", { style: { color: ovrColor(R.ovr) } }, R.ovr), ` · OFF ${R.off} · DEF ${R.def}`)));
       c.dataset.id = d.id;
       grid.appendChild(c);
       return c;
     });
+    renderCustom();
     const diffOpts = DIFFICULTIES.map((d) => ({ id: d.id, name: d.name, disabled: d.id === 3 && !isUnlocked(this.profile, "legend") }));
     const saved = loadSeason();
+    // leaving without starting: an uploaded logo for the unstarted season isn't needed
+    const leave = () => { deleteLogos(uploadedLogoOf(cfg.identity)); this.seasonCfg = null; this.show("main"); };
     const el = h("div", { class: "screen full" },
-      h("div", { class: "topbar" }, this.back("Main Menu"), h("h1", null, "New Season")),
+      h("div", { class: "topbar" }, h("button", { class: "back", on: { click: () => { this.audio.ui("back"); leave(); } } }, icon("left"), " Main Menu"), h("h1", null, "New Season")),
       h("h3", null, "Choose your franchise"), grid,
       h("div", { class: "panel", style: { marginTop: "16px", maxWidth: "760px" } },
         h("div", { class: "opt" }, h("label", null, "Difficulty"), seg(diffOpts, cfg.difficulty, (v) => { cfg.difficulty = v; }, { audio: this.audio })),
@@ -204,14 +504,177 @@ export class Screens {
         h("div", { class: "opt" }, h("label", null, "Season length"), seg([{ id: "short", name: `Short · ${S.SEASON_LENGTHS.short} games` }, { id: "full", name: `Full · ${S.SEASON_LENGTHS.full} games` }], cfg.length, (v) => { cfg.length = v; }, { audio: this.audio })),
         h("div", { class: "small muted" }, "Top 2 division winners + 2 wildcards make the playoffs. Win games to earn coach points, train your roster, then rebuild through the draft.")),
       h("div", { class: "row", style: { marginTop: "16px" } },
-        h("button", { class: "btn primary", style: { fontSize: "18px", padding: "14px 34px" }, on: { click: () => {
-          if (saved && !confirm("Starting a new season replaces your current save. Continue?")) return;
+        h("button", { class: "btn primary", style: { fontSize: "18px", padding: "14px 34px" }, on: { click: async () => {
+          if (saved && !(await confirmModal("Start a new season?", "Starting a new season replaces your current save.", { ok: "Start season", danger: true }))) return;
           this.audio.ui("confirm");
-          const L = S.createLeague({ userTeam: cfg.team, difficulty: cfg.difficulty, qtrMin: cfg.qtr, length: cfg.length });
+          const oldLogo = saved ? uploadedLogoOf(S.teamById(saved, saved.userTeam)) : null;
+          if (oldLogo && oldLogo !== uploadedLogoOf(cfg.identity)) deleteLogos(oldLogo);
+          const L = S.createLeague({ userTeam: cfg.team, difficulty: cfg.difficulty, qtrMin: cfg.qtr, length: cfg.length, custom: cfg.useCustom && cfg.identity ? { identity: cfg.identity, div: cfg.customDiv } : null });
+          if (!cfg.useCustom) deleteLogos(uploadedLogoOf(cfg.identity));
+          this.seasonCfg = null;
           this.app.openSeason(L, true);
         } } }, "START SEASON ", icon("play"))));
     this.root.appendChild(el);
-    this.keyHandler = (code) => { if (code === "Escape") { this.show("main"); return true; } return false; };
+    this.keyHandler = (code) => { if (code === "Escape") { leave(); return true; } return false; };
+  }
+
+  async confirmDeleteSeason(back) {
+    const saved = this.app.league || loadSeason();
+    if (!saved) return;
+    const what = `${S.teamName(saved, saved.userTeam)} · Year ${saved.year} (${S.recordOf(saved, saved.userTeam)})`;
+    if (!(await confirmModal("Delete your season?", [what, "Your franchise, rosters, stats and history will be erased. This can't be undone. Your coach level and achievements are kept."], { ok: "Delete season", danger: true }))) { this.audio.ui("back"); return; }
+    this.app.deleteLeague();
+    this.audio.ui("back");
+    toast("Season deleted.", "info");
+    this.show(back);
+  }
+
+  // ---------------------------------------------------------------- team editor (custom name and logo)
+  // opts: { title, team (current look), others (teams whose name/abbr can't be reused), original (league default), save(identity), reset(), back() }
+  openTeamEditor(opts) { this.show("teamEdit", opts); }
+
+  scr_teamEdit(opts) {
+    const t = opts.team;
+    const cur = { city: t.city, name: t.name, abbr: t.abbr || t.id, primary: t.primary, secondary: t.secondary, accent: t.accent, logo: { ...logoOf(t) } };
+    const pal = [...new Set([...PALETTE, t.primary, t.secondary, t.accent].filter((c) => /^#[0-9a-f]{6}$/i.test(c || "")))];
+    const look = () => ({ ...cur, id: t.id, abbr: cur.abbr || t.id });
+    const preview = h("div", { class: "center" });
+    const previewName = h("div", { style: { fontWeight: 800, fontSize: "20px", marginTop: "6px" } });
+    const err = h("div", { class: "small red", role: "alert", style: { minHeight: "1.2em" } });
+    const emblemGrid = h("div", { class: "emblems" });
+    // Logos uploaded while this editor is open; the ones not kept are deleted when it closes.
+    const oldUpload = uploadedLogoOf(t);
+    const uploads = [];
+    const close = (kept) => { deleteLogos(...uploads.filter((u) => u !== kept)); opts.back(); };
+    const upStatus = h("div", { class: "small", role: "status", style: { minHeight: "1.2em" } });
+    const fileIn = h("input", { type: "file", accept: "image/png,image/jpeg,image/webp", style: { display: "none" } });
+    let busy = false;
+    const upBtn = h("button", { class: "btn", disabled: !canUploadLogos(), on: { click: () => fileIn.click() } }, icon("up"), " Upload a logo");
+    const useFile = async (file) => {
+      if (!file || busy) return;
+      busy = true; upBtn.disabled = true; err.textContent = "";
+      try {
+        checkLogoFile(file);
+        upStatus.textContent = "Opening cropper…";
+        const cropped = await cropLogo(file);
+        if (!cropped) { upStatus.textContent = ""; return; }
+        const url = await uploadLogo(cropped, (m) => { upStatus.textContent = m; });
+        uploads.push(url);
+        upStatus.textContent = "Loading…";
+        await loadLogoImage(url);
+        cur.logo = { shape: cur.logo.emblem === "upload" ? cur.logo.shape : "none", emblem: "upload", url };
+        upStatus.textContent = "Uploaded! Save to use it.";
+        this.audio.ui("confirm");
+        renderPreview();
+      } catch (e) {
+        upStatus.textContent = "";
+        err.textContent = e.message || "Upload failed. Please try again.";
+        this.audio.ui("back");
+      } finally {
+        busy = false; upBtn.disabled = !canUploadLogos();
+      }
+    };
+    fileIn.addEventListener("change", () => { const file = fileIn.files[0]; fileIn.value = ""; useFile(file); });
+    // Pictures can also be dragged onto the Badge box.
+    const dropZone = (el) => {
+      if (!canUploadLogos()) return el;
+      el.addEventListener("dragover", (e) => { if (!busy && [...e.dataTransfer.types].includes("Files")) { e.preventDefault(); el.style.outline = "2px dashed #ffd23f"; } });
+      el.addEventListener("dragleave", (e) => { if (!el.contains(e.relatedTarget)) el.style.outline = ""; });
+      el.addEventListener("drop", (e) => { e.preventDefault(); el.style.outline = ""; useFile(e.dataTransfer.files[0]); });
+      return el;
+    };
+    const renderPreview = () => {
+      mount(preview, logo(look(), 150));
+      previewName.textContent = `${tidyName(cur.city) || "City"} ${tidyName(cur.name) || "Team"}`;
+      clear(emblemGrid);
+      const lastUpload = cur.logo.url || uploads[uploads.length - 1] || oldUpload;
+      if (lastUpload) {
+        const on = cur.logo.emblem === "upload";
+        emblemGrid.appendChild(h("button", { class: `emb${on ? " on" : ""}`, title: "Your logo", "aria-label": "Your uploaded logo", "aria-pressed": on ? "true" : "false", on: { click: () => { cur.logo = { shape: cur.logo.shape, emblem: "upload", url: lastUpload }; this.audio.ui("click"); renderPreview(); } } },
+          logo({ ...look(), logo: { shape: cur.logo.shape, emblem: "upload", url: lastUpload } }, 54), h("span", { class: "small" }, "Your logo")));
+      }
+      for (const e of EMBLEMS) {
+        const b = h("button", { class: `emb${cur.logo.emblem === e.id ? " on" : ""}`, title: e.name, "aria-label": e.name, "aria-pressed": cur.logo.emblem === e.id ? "true" : "false", on: { click: () => { cur.logo = { shape: cur.logo.shape, emblem: e.id }; this.audio.ui("click"); renderPreview(); } } },
+          logo({ ...look(), logo: { shape: cur.logo.shape, emblem: e.id } }, 54), h("span", { class: "small" }, e.name));
+        emblemGrid.appendChild(b);
+      }
+    };
+    const text = (key, label, max, transform) => {
+      const inp = h("input", { type: "text", value: cur[key] || "", maxlength: String(max), "aria-label": label, autocomplete: "off", spellcheck: "false", style: { width: "220px" } });
+      inp.addEventListener("input", () => {
+        if (transform) { const v = transform(inp.value); if (v !== inp.value) inp.value = v; }
+        cur[key] = key === "abbr" ? inp.value : inp.value.replace(/m/\s+/g, " ").trim();
+        err.textContent = "";
+        renderPreview();
+      });
+      return h("div", { class: "opt" }, h("label", null, label), inp);
+    };
+    const swatches = (key, label) => {
+      const wrap = h("div", { class: "swatches", role: "radiogroup", "aria-label": label });
+      const render = () => {
+        clear(wrap);
+        for (const c of pal) {
+          wrap.appendChild(h("button", { class: `sw${cur[key] === c ? " on" : ""}`, role: "radio", "aria-checked": cur[key] === c ? "true" : "false", "aria-label": `${label} ${c}`, title: c, style: { background: c },
+            on: { click: () => { cur[key] = c; this.audio.ui("click"); render(); renderPreview(); } } }));
+        }
+        // any color: the browser's color picker, shown as one more swatch
+        const own = !pal.includes(cur[key]);
+        const face = h("span", { class: `sw pick${own ? " on" : ""}`, "aria-hidden": "true", style: own ? { background: cur[key] } : {} }, own ? null : icon("plus"));
+        const input = h("input", { type: "color", value: cur[key], title: "Pick any color", "aria-label": `${label}: pick any color` });
+        input.addEventListener("input", () => {
+          cur[key] = input.value.toLowerCase();
+          for (const b of wrap.querySelectorAll("button.sw")) { b.classList.remove("on"); b.setAttribute("aria-checked", "false"); }
+          face.classList.add("on"); face.style.background = cur[key]; clear(face);
+          renderPreview();
+        });
+        input.addEventListener("change", () => { this.audio.ui("click"); render(); });
+        wrap.appendChild(h("label", { class: "swpick" }, face, input));
+      };
+      render();
+      return h("div", { class: "opt" }, h("label", null, label), wrap);
+    };
+    const save = () => {
+      const ident = { ...cur, city: tidyName(cur.city), name: tidyName(cur.name), abbr: (cur.abbr || "").toUpperCase(), logo: { ...cur.logo } };
+      const msg = validateTeamIdentity(ident, opts.others || []);
+      if (msg) { err.textContent = msg; this.audio.ui("back"); return; }
+      if (busy) { err.textContent = "Wait for the upload to finish."; return; }
+      opts.save(ident);
+      const kept = uploadedLogoOf(ident);
+      if (oldUpload && oldUpload !== kept) deleteLogos(oldUpload);
+      this.audio.ui("confirm");
+      toast(`Say hello to the ${ident.city} ${ident.name}!`, "good");
+      close(kept);
+    };
+    renderPreview();
+    const el = h("div", { class: "screen full" },
+      h("div", { class: "topbar" }, h("button", { class: "back", on: { click: () => { this.audio.ui("back"); close(oldUpload); } } }, icon("left"), " Back"), h("h1", null, opts.title || "Customize team")),
+      h("div", { class: "grid2" },
+        h("div", { class: "col" },
+          h("div", { class: "panel" }, h("h3", null, "Name"),
+            text("city", "City or region", LIMITS.city),
+            text("name", "Team name", LIMITS.name),
+            text("abbr", "Abbreviation", LIMITS.abbrMax, (v) => v.toUpperCase().replace(/m/[^A-Z]/g, "")),
+            h("div", { class: "small muted" }, `Letters only for the ${LIMITS.abbrMin} to ${LIMITS.abbrMax} letter abbreviation. Keep it friendly: rude, hateful or adult names are blocked.`)),
+          h("div", { class: "panel" }, h("h3", null, "Colors"),
+            swatches("primary", "Main color"), swatches("secondary", "Logo color"), swatches("accent", "Trim color")),
+          dropZone(h("div", { class: "panel" }, h("h3", null, "Badge"),
+            h("div", { class: "opt" }, h("label", null, "Shape"), seg(SHAPES, cur.logo.shape, (v) => { cur.logo.shape = v; renderPreview(); }, { audio: this.audio })),
+            h("div", { class: "small muted", style: { margin: "6px 0" } }, "Emblem"),
+            h("div", { class: "row", style: { alignItems: "center", flexWrap: "wrap" } }, upBtn, fileIn, upStatus),
+            h("div", { class: "small muted", style: { margin: "6px 0" } }, canUploadLogos()
+              ? `${LOGO_UPLOAD_HELP} Pictures are checked before they upload, and anything adult, hateful or rude (including words) is turned away. You can also drag a picture here. Your opponent sees it in online games.`
+              : "Sign in to upload your own logo."),
+            emblemGrid))),
+        h("div", { class: "col" },
+          h("div", { class: "panel center", style: { position: "sticky", top: "0" } },
+            h("h3", null, "Preview"), preview, previewName,
+            h("div", { class: "small muted" }, "Shown on helmets, midfield, the scoreboard and around the league."),
+            err,
+            h("div", { class: "row", style: { justifyContent: "center", marginTop: "10px", flexWrap: "wrap" } },
+              h("button", { class: "btn primary", on: { click: save } }, icon("check"), " Save"),
+              opts.original ? h("button", { class: "btn", on: { click: () => { if (busy) return; opts.reset(); deleteLogos(oldUpload); this.audio.ui("click"); toast(`Back to the ${opts.original.city} ${opts.original.name}.`); close(null); } } }, `Use the ${opts.original.name}`) : null)))));
+    this.root.appendChild(el);
+    this.keyHandler = (code) => { if (code === "Escape" && !busy) { close(oldUpload); return true; } return false; };
   }
 
   // ---------------------------------------------------------------- season hub
@@ -236,6 +699,17 @@ export class Screens {
         h("div", null, h("h1", { style: { fontSize: "30px" } }, `${T.city} ${T.name}`),
           h("div", { class: "muted" }, `Year ${L.year} · ${S.weekLabel(L) || (L.phase === "champion" ? "Season complete" : "")} · Record `, h("b", { class: "gold" }, S.recordOf(L, L.userTeam)), ` · OVR `, h("b", { style: { color: ovrColor(R.ovr) } }, R.ovr), ` · ${DIFFICULTIES[L.difficulty].name}`)),
         h("div", { class: "spacer" }),
+        h("div", { class: "col", style: { gap: "6px" } },
+          h("button", { class: "btn small", on: { click: () => this.openTeamEditor({
+            title: "Customize your team",
+            team: T,
+            others: L.teams.filter((x) => x.id !== T.id),
+            original: TEAMS.find((d) => d.id === T.id),
+            save: (v) => { S.setTeamIdentity(L, T.id, v); this.app.saveLeague(); },
+            reset: () => { S.resetTeamIdentity(L, T.id); this.app.saveLeague(); },
+            back: () => this.show("hub"),
+          }) } }, icon("gear"), " Customize team"),
+          h("button", { class: "btn small danger", on: { click: () => this.confirmDeleteSeason("main") } }, icon("trash"), " Delete season")),
         h("div", { class: "panel", style: { padding: "8px 14px", textAlign: "center" } }, h("div", { class: "small muted" }, "COACH POINTS"), h("div", { style: { fontFamily: "var(--head)", fontSize: "24px", color: "#ffd23f" } }, L.points))),
       tabBar, body);
     this.root.appendChild(el);
@@ -264,13 +738,13 @@ export class Screens {
         h("h2", { style: { marginTop: "8px" } }, `${champ.city} ${champ.name}`),
         mine ? h("div", { class: "gold", style: { fontSize: "18px", fontWeight: 800 } }, icon("trophy"), " YOU WON THE CHAMPIONSHIP! ", icon("trophy")) : null,
         L.awards ? h("div", { class: "small", style: { marginTop: "10px" } },
-          L.awards.mvp ? h("div", null, "MVP: ", h("b", null, `${L.awards.mvp.name}`), ` (${L.awards.mvp.pos}, ${L.awards.mvp.team})`) : null,
-          L.awards.dpoy ? h("div", null, "Defensive POY: ", h("b", null, `${L.awards.dpoy.name}`), ` (${L.awards.dpoy.pos}, ${L.awards.dpoy.team})`) : null) : null,
+          L.awards.mvp ? h("div", null, "MVP: ", h("b", null, `${L.awards.mvp.name}`), ` (${L.awards.mvp.pos}, ${S.teamAbbr(L, L.awards.mvp.team)})`) : null,
+          L.awards.dpoy ? h("div", null, "Defensive POY: ", h("b", null, `${L.awards.dpoy.name}`), ` (${L.awards.dpoy.pos}, ${S.teamAbbr(L, L.awards.dpoy.team)})`) : null) : null,
         h("button", { class: "btn primary", style: { marginTop: "14px" }, on: { click: () => { this.app.beginOffseason(); } } }, "BEGIN OFFSEASON & DRAFT ", icon("play"))));
     } else if (g) {
       const home = S.teamById(L, g.home), away = S.teamById(L, g.away);
       const rh = teamRatings(home), ra = teamRatings(away);
-      const tag = L.phase === "playoffs" ? (g.final ? "CFL CHAMPIONSHIP GAME" : "CFL SEMIFINAL") : S.weekLabel(L).toUpperCase();
+      const tag = L.phase === "playoffs" ? (g.final ? "CARZZY CUP" : "CFL SEMIFINAL") : S.weekLabel(L).toUpperCase();
       left.appendChild(h("div", { class: "panel" },
         h("h3", null, `Next game · ${tag}`),
         h("div", { class: "matchup" },
@@ -278,9 +752,14 @@ export class Screens {
           h("div", { class: "vs" }, "@"),
           h("div", { class: "t" }, logo(home, 96), h("div", { style: { fontWeight: 800 } }, `${home.city} ${home.name}`), h("div", { class: "small muted" }, `${S.recordOf(L, home.id)} · OVR ${rh.ovr}`))),
         h("div", { class: "row", style: { justifyContent: "center" } },
-          h("button", { class: "btn primary", style: { fontSize: "16px", padding: "12px 28px" }, on: { click: () => this.app.playSeasonGame() } }, "PLAY GAME ", icon("play")),
-          h("button", { class: "btn", on: { click: () => { if (confirm("Simulate this game? You won't earn coach XP for simulated games.")) this.app.simSeasonGame(); } } }, "Sim game")),
+          h("button", { class: "btn primary", style: { fontSize: "16px", padding: "12px 28px" }, on: { click: () => this.app.playSeasonGame() } }, resumeLabel(this.app.savedSeasonGame()), icon("play")),
+          h("button", { class: "btn", on: { click: async () => { if (await confirmModal("Simulate this game?", this.app.savedSeasonGame() ? "Your saved game in progress will be replaced by the simulated result, and you won't earn coach XP for it." : "You won't earn coach XP for simulated games.", { ok: "Sim game" })) this.app.simSeasonGame(); } } }, "Sim game")),
         h("div", { class: "small muted center", style: { marginTop: "8px" } }, `${L.qtrMin}-minute quarters · ${DIFFICULTIES[L.difficulty].name}`)));
+    } else if (L.phase === "regular") {
+      left.appendChild(h("div", { class: "panel center" },
+        h("h3", null, S.weekLabel(L)),
+        h("div", { class: "muted" }, "Bye week: your team rests while the rest of the league plays."),
+        h("button", { class: "btn primary", style: { marginTop: "12px" }, on: { click: () => this.app.simSeasonGame() } }, "Sim the week ", icon("play"))));
     } else if (L.phase === "playoffs") {
       left.appendChild(h("div", { class: "panel center" },
         h("h3", null, S.weekLabel(L)),
@@ -441,7 +920,7 @@ export class Screens {
     return h("div", { class: "grid3" }, cats.map(([k, name]) => {
       const list = S.leaders(L, k, 5);
       return h("div", { class: "panel" }, h("h3", null, name),
-        list.length ? h("table", { class: "tbl" }, h("tbody", null, list.map((x, i) => h("tr", { class: x.team === L.userTeam ? "me" : "" }, h("td", { class: "muted" }, i + 1), h("td", null, shortName(x.p)), h("td", { class: "small muted" }, x.team), h("td", { class: "num" }, h("b", null, x.v)))))) : h("div", { class: "muted small" }, "No games played yet."));
+        list.length ? h("table", { class: "tbl" }, h("tbody", null, list.map((x, i) => h("tr", { class: x.team === L.userTeam ? "me" : "" }, h("td", { class: "muted" }, i + 1), h("td", null, shortName(x.p)), h("td", { class: "small muted" }, S.teamAbbr(L, x.team)), h("td", { class: "num" }, h("b", null, x.v)))))) : h("div", { class: "muted small" }, "No games played yet."));
     }));
   }
 
@@ -455,7 +934,7 @@ export class Screens {
         h("div", null, `Seasons completed: ${A.seasons}`)),
       h("div", { class: "panel" }, h("h3", null, "Past seasons"),
         L.history.length ? h("table", { class: "tbl" }, h("thead", null, h("tr", null, h("th", null, "Year"), h("th", null, "Record"), h("th", null, "Result"), h("th", null, "Champion"), h("th", null, "MVP"))),
-          h("tbody", null, L.history.slice().reverse().map((y) => h("tr", null, h("td", null, y.year), h("td", null, y.record), h("td", { class: y.result === "Champion" ? "gold" : "" }, y.result), h("td", null, S.teamById(L, y.champion)?.name || "-"), h("td", { class: "small" }, y.mvp ? `${y.mvp.name} (${y.mvp.team})` : "-")))))
+          h("tbody", null, L.history.slice().reverse().map((y) => h("tr", null, h("td", null, y.year), h("td", null, y.record), h("td", { class: y.result === "Champion" ? "gold" : "" }, y.result), h("td", null, S.teamById(L, y.champion)?.name || "-"), h("td", { class: "small" }, y.mvp ? `${y.mvp.name} (${S.teamAbbr(L, y.mvp.team)})` : "-")))))
           : h("div", { class: "muted small" }, "Your first season is underway.")));
   }
 
@@ -480,10 +959,10 @@ export class Screens {
         h("td", null, `${p.scout.lo}–${p.scout.hi}`), h("td", null, h("b", { class: p.scout.grade.startsWith("A") ? "gold" : "" }, p.scout.grade)),
         h("td", { class: "small muted" }, `${p.pos} ${needs[p.pos]}`),
         h("td", null, mine ? h("button", { class: "btn small primary", on: { click: () => { S.userDraft(L, p.id); this.audio.ui("confirm"); toast(`You drafted ${p.pos} ${fullName(p)}!`, "good"); this.app.saveLeague(); this.show("draft"); } } }, "Draft") : null)))));
-    const log = h("div", { class: "news", style: { maxHeight: "60vh" } }, D.log.slice().reverse().map((x) => h("div", { class: x.team === L.userTeam ? "win" : "" }, `R${x.round} #${x.no} ${x.team}: ${x.pos} ${x.name} (${x.ovr})`)));
+    const log = h("div", { class: "news", style: { maxHeight: "60vh" } }, D.log.slice().reverse().map((x) => h("div", { class: x.team === L.userTeam ? "win" : "" }, `R${x.round} #${x.no} ${S.teamAbbr(L, x.team)}: ${x.pos} ${x.name} (${x.ovr})`)));
     const el = h("div", { class: "screen full" },
       h("div", { class: "topbar" }, this.back("Main Menu"), h("h1", null, `Year ${L.year + 1} Draft`), h("div", { class: "spacer" }),
-        pk ? h("div", { class: "panel", style: { padding: "8px 14px" } }, mine ? h("b", { class: "gold" }, `YOU ARE ON THE CLOCK · Round ${pk.round}, pick ${D.cur + 1}`) : `On the clock: ${pk.team}`)
+        pk ? h("div", { class: "panel", style: { padding: "8px 14px" } }, mine ? h("b", { class: "gold" }, `YOU ARE ON THE CLOCK · Round ${pk.round}, pick ${D.cur + 1}`) : `On the clock: ${S.teamName(L, pk.team)}`)
           : h("button", { class: "btn primary", on: { click: () => this.app.startNextSeason() } }, `START YEAR ${L.year + 1} `, icon("play"))),
       h("div", { class: "grid2", style: { gridTemplateColumns: "2fr 1fr" } },
         h("div", { class: "panel", style: { maxHeight: "70vh", overflow: "auto" } },
@@ -543,7 +1022,10 @@ export class Screens {
       R.achievements.map((a) => h("div", { class: "ach", style: { marginTop: "6px" } }, h("span", { class: "i" }, icon(a.icon)), h("div", null, h("b", null, a.name), h("div", { class: "small muted" }, a.desc))))) : null;
     const buttons = [];
     if (info.mode === "season") buttons.push(h("button", { class: "btn primary", on: { click: () => this.show("hub") } }, "CONTINUE TO SEASON ", icon("play")));
-    else {
+    else if (info.mode === "online") {
+      if (this.app.room) buttons.push(h("button", { class: "btn primary", on: { click: () => this.app.backToLobby() } }, "PLAY AGAIN"));
+      buttons.push(h("button", { class: "btn", on: { click: () => { this.app.leaveOnline(); this.app.startAttract(); this.show("main"); } } }, "Main menu"));
+    } else {
       buttons.push(h("button", { class: "btn primary", on: { click: () => this.app.rematch() } }, "REMATCH"));
       buttons.push(h("button", { class: "btn", on: { click: () => this.show("quick") } }, "New quick game"));
       buttons.push(h("button", { class: "btn", on: { click: () => this.show("main") } }, "Main menu"));
@@ -609,6 +1091,13 @@ export class Screens {
       const i = h("input", { type: "range", min, max, step, value: st[key], on: { input: (e) => { st[key] = parseFloat(e.target.value); save(); } } });
       return i;
     };
+    // custom camera sliders: moving one switches the camera to Custom so you see the change
+    const camRange = (key, min, max, step) => h("input", { type: "range", min, max, step, value: st[key] ?? DEFAULT_SETTINGS[key], "aria-label": key,
+      on: { input: (e) => {
+        st[key] = parseFloat(e.target.value); st.camera = "custom"; save();
+        for (const b of camSeg.children) b.classList.toggle("on", b === camSeg.lastChild);
+      } } });
+    const camSeg = seg([{ id: "behind", name: "Behind play" }, { id: "broadcast", name: "Broadcast" }, { id: "high", name: "All-22 high" }, { id: "custom", name: "Custom" }], st.camera, (v) => { st.camera = v; save(); }, { audio: this.audio });
     const yesno = (key) => seg([{ id: true, name: "On" }, { id: false, name: "Off" }], st[key], (v) => { st[key] = v; save(); }, { audio: this.audio });
     const fieldOpts = FIELD_STYLES.map((f) => ({ id: f.id, name: f.name, disabled: f.unlock && !isUnlocked(P, f.unlock), title: f.unlock && !isUnlocked(P, f.unlock) ? `Unlock at coach level ${UNLOCKS.find((u) => u.id === f.unlock).level}` : "" }));
     const ballOpts = [{ id: "none", name: "Standard" }, { id: "trail", name: "Comet trail", disabled: !isUnlocked(P, "ball_trail") }, { id: "gold", name: "Golden", disabled: !isUnlocked(P, "gold_ball") }];
@@ -623,7 +1112,11 @@ export class Screens {
       h("div", { class: "opt" }, h("label", null, "Auto-switch (D)"), yesno("autoSwitch")),
       h("div", { class: "opt" }, h("label", null, "Minimap"), yesno("minimap")),
       h("h3", { style: { marginTop: "12px" } }, "Camera & graphics"),
-      h("div", { class: "opt" }, h("label", null, "Camera"), seg([{ id: "behind", name: "Behind play" }, { id: "broadcast", name: "Broadcast" }, { id: "high", name: "All-22 high" }], st.camera, (v) => { st.camera = v; save(); }, { audio: this.audio })),
+      h("div", { class: "opt" }, h("label", null, "Camera"), camSeg),
+      h("div", { class: "small muted", style: { margin: "2px 0 6px" } }, "Custom camera: pick Custom above, then set it up here. Moving a slider switches to Custom."),
+      h("div", { class: "opt" }, h("label", null, "Custom height"), camRange("camHeight", 3, 45, 0.5)),
+      h("div", { class: "opt" }, h("label", null, "Custom distance"), camRange("camDist", 4, 45, 0.5)),
+      h("div", { class: "opt" }, h("label", null, "Custom angle (behind to sideline)"), camRange("camAngle", 0, 90, 1)),
       h("div", { class: "opt" }, h("label", null, "Quality"), seg([{ id: "low", name: "Low" }, { id: "medium", name: "Medium" }, { id: "high", name: "High" }], st.quality, (v) => { st.quality = v; save(); }, { audio: this.audio })),
       h("div", { class: "opt" }, h("label", null, "Shadows"), yesno("shadows")),
       h("div", { class: "opt" }, h("label", null, "Field style"), seg(fieldOpts, st.fieldStyle, (v) => { st.fieldStyle = v; save(); }, { audio: this.audio })),
@@ -635,8 +1128,11 @@ export class Screens {
       h("div", { class: "topbar" }, this.back("Main Menu"), h("h1", null, "Settings")),
       this.settingsPanel(),
       h("div", { class: "row", style: { marginTop: "16px" } },
-        h("button", { class: "btn danger", on: { click: () => {
-          if (!confirm("Reset your coach profile AND delete your season save? This cannot be undone.")) return;
+        h("button", { class: "btn danger", on: { click: async () => {
+          if (!(await confirmModal("Reset everything?", "Reset your coach profile AND delete your season save? This cannot be undone.", { ok: "Reset", danger: true }))) return;
+          const old = loadSeason();
+          if (old) deleteLogos(uploadedLogoOf(S.teamById(old, old.userTeam)));
+          deleteLogos(...(this.profile.customTeams || []).map((c) => uploadedLogoOf(c.identity)));
           this.app.profile = resetProfile();
           deleteSeason();
           this.app.league = null;
@@ -662,7 +1158,7 @@ export class Screens {
           row([K("1"), "–", K("5"), " then ", K("W"), K("A"), K("S"), K("D"), K("B")], "Hot route: W go, S curl/stop, A/D in/out, B block"),
           row([K("TAB"), K("C")], "Switch defender (defense)"),
           row([K("T")], "Timeout"),
-          row([K("V")], "Change camera"))),
+          row([K("V")], "Change camera (Behind, Broadcast, All-22, Custom). Set up Custom in Settings"))),
         h("h3", { style: { marginTop: "12px" } }, "Passing"),
         h("table", null, h("tbody", null,
           row([K("SPACE")], "Throw to the most open receiver (his number pulses)"),
@@ -691,10 +1187,18 @@ export class Screens {
           row([], "A green \"CAUGHT!\" and a green ring mean your player has it; he keeps running upfield until you steer."))),
         h("h3", { style: { marginTop: "12px" } }, "Defense"),
         h("table", null, h("tbody", null,
+          row([], "Your defender plays his position on his own until you move him, and tackles happen when he reaches the runner."),
+          row([K("SPACE")], "Tackle: dives at the runner when he's close; when he's far, switches you to the defender nearest the ball. Jumps for a pass in the air."),
+          row([K("TAB")], "Switch to the defender nearest the ball (also happens on its own on handoffs and when you're stuck on a blocker)"),
           row([K("SHIFT")], "Sprint / pursue"),
-          row([K("SPACE")], "Dive tackle · jump for the ball when it's in the air"),
-          row([K("F")], "Hit stick (big hit, more fumbles, risk missing)"),
-          row([K("TAB")], "Switch to the defender nearest the ball"))),
+          row([K("F")], "Hit stick (big hit, more fumbles, risk missing)"))),
+        h("h3", { style: { marginTop: "12px" } }, "Mouse"),
+        h("table", null, h("tbody", null,
+          row([], "Click the field before the play: snap the ball (offense)"),
+          row([], "Click a receiver (or his number) as QB: throw to him. Quick click = bullet, hold then let go = lob"),
+          row([], "Hold the left button on the field: your player runs toward the pointer (full speed when it's far)"),
+          row([], "Click one of your defenders: take him over (before or during the play)"),
+          row([], "Right-click: same as SPACE (snap, throw to the open man, dive, tackle)"))),
         h("h3", { style: { marginTop: "12px" } }, "General"),
         h("table", null, h("tbody", null,
           row([K("ESC"), K("P")], "Pause"),
@@ -703,9 +1207,27 @@ export class Screens {
         h("div", { class: "small muted", style: { marginTop: "10px" } }, "Gamepad: left stick move, A action/snap, B spin, X slide/throw-away, Y stiff-arm, RB switch, RT sprint, right stick jukes. When passing A/B/X/Y/RB throw to receivers 1-5.")));
   }
 
+  // ---------------------------------------------------------------- tutorial lessons
+  scr_tutorial() {
+    const done = this.profile.tutorial || {};
+    const buttons = LESSONS.map((L, i) => h("button", { class: "mbtn", on: { click: () => { this.audio.ui("confirm"); this.app.startTutorial(L.id); } } },
+      h("span", { class: "ico" }, done[L.id] ? h("span", { class: "gold" }, icon("check")) : h("span", { class: "tut-num" }, i + 1)),
+      h("span", null, L.title, h("small", null, `${L.sub}${done[L.id] ? " · Done" : ""}`))));
+    const el = h("div", { class: "screen dim" },
+      h("div", { class: "topbar" }, this.back("Main Menu"), h("h1", null, "Tutorial")),
+      h("div", { class: "small muted", style: { maxWidth: "560px", marginBottom: "16px", lineHeight: 1.6 } },
+        "Each lesson puts you on the field with a checklist. Do each thing in a real play and the game checks it off. Finish every goal to complete the lesson. Big instructions on the field show what to press, on the keyboard or with the mouse. Press ESC any time to pause or quit."),
+      h("div", { class: "menu" }, buttons));
+    this.root.appendChild(el);
+    this.menuNav(buttons);
+    const nav = this.keyHandler;
+    this.keyHandler = (code) => { if (code === "Escape") { this.show("main"); return true; } return nav(code); };
+  }
+
   scr_help() {
     const el = h("div", { class: "screen full" },
-      h("div", { class: "topbar" }, this.back("Main Menu"), h("h1", null, "How to Play")),
+      h("div", { class: "topbar" }, this.back("Main Menu"), h("h1", null, "How to Play"),
+        h("button", { class: "btn primary", style: { marginLeft: "auto" }, on: { click: () => { this.audio.ui("confirm"); this.show("tutorial"); } } }, "Try the tutorial ", icon("right"))),
       h("div", { class: "panel" }, this.helpContent()),
       h("div", { class: "panel", style: { marginTop: "14px" } }, h("h3", null, "Tips"),
         h("ul", { class: "small", style: { margin: 0, paddingLeft: "18px", lineHeight: 1.8 } },
@@ -740,4 +1262,13 @@ function touchOnly() {
 
 function trophies(n) {
   return h("span", { class: "gold" }, Array.from({ length: n }, () => icon("trophy")));
+}
+
+// "PLAY GAME", or "RESUME GAME · Q3 5:12 · 3-28" when a game was saved partway through
+function resumeLabel(live) {
+  if (!live?.snap) return "PLAY GAME ";
+  const sn = live.snap;
+  const q = sn.quarter > 4 ? "OT" : `Q${sn.quarter}`;
+  const clock = `${Math.floor(sn.clock / 60)}:${String(Math.floor(sn.clock % 60)).padStart(2, "0")}`;
+  return `RESUME GAME · ${q} ${clock} · ${live.home} ${sn.teams[0].score}, ${live.away} ${sn.teams[1].score} `;
 }

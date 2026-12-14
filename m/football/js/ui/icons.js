@@ -22,6 +22,7 @@ const PATHS = {
   plus: [STROKE, '<path d="M8 3v10M3 8h10"/m/>'],
   user: [STROKE, '<circle cx="8" cy="5.5" r="2.8"/m/><path d="M2.8 14a5.2 5.2 0 0110.4 0"/m/>'],
   gear: [STROKE, '<circle cx="8" cy="8" r="2.2"/m/><path d="M8 1.8v1.8M8 12.4v1.8M1.8 8h1.8M12.4 8h1.8M3.6 3.6l1.3 1.3M11.1 11.1l1.3 1.3M3.6 12.4l1.3-1.3M11.1 4.9l1.3-1.3"/m/>'],
+  mouse: [STROKE, '<rect x="4" y="1.5" width="8" height="13" rx="4"/m/><path d="M8 1.5v4.5M4 6h8"/m/>'],
   help: [STROKE, '<circle cx="8" cy="8" r="6.2"/m/><path d="M6.2 6.2a1.9 1.9 0 113 1.5c-.8.5-1.2.9-1.2 1.8M8 11.6v.1"/m/>'],
   pause: [FILL, '<rect x="3.5" y="2.5" width="3" height="11" rx=".8"/m/><rect x="9.5" y="2.5" width="3" height="11" rx=".8"/m/>'],
   camera: [STROKE, '<path d="M2 5.5h2.5L6 3.5h4l1.5 2H14v7.5H2z"/m/><circle cx="8" cy="9" r="2.3"/m/>'],
@@ -37,6 +38,10 @@ const PATHS = {
   ticket: [STROKE, '<path d="M2 4.5h12v2.2a1.6 1.6 0 000 3.2v2.2H2V9.9a1.6 1.6 0 000-3.2zM10 4.5v7.6"/m/>'],
   chart: [STROKE, '<path d="M2.5 2.5v11h11M4.5 10.5l3-3.2 2.2 2 3.8-4.6M10.5 4.7h3v3"/m/>'],
   gem: [STROKE, '<path d="M4.5 2.5h7L14 6l-6 7.5L2 6zM2 6h12M6.2 2.5L5.3 6 8 13.5 10.7 6l-.9-3.5"/m/>'],
+  trash: [STROKE, '<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 9h5.8l.6-9M6.8 7v4.5M9.2 7v4.5"/m/>'],
+  globe: [STROKE, '<circle cx="8" cy="8" r="6.2"/m/><path d="M1.8 8h12.4M8 1.8c1.8 1.8 2.6 3.9 2.6 6.2S9.8 12.4 8 14.2M8 1.8C6.2 3.6 5.4 5.7 5.4 8s.8 4.4 2.6 6.2"/m/>'],
+    share: [STROKE, '<circle cx="12" cy="3.5" r="1.8"/m/><circle cx="4" cy="8" r="1.8"/m/><circle cx="12" cy="12.5" r="1.8"/m/><path d="M5.6 7.1l4.8-2.7M5.6 8.9l4.8 2.7"/m/>'],
+  copy: [STROKE, '<rect x="5.5" y="5.5" width="8" height="8" rx="1.2"/m/><path d="M10.5 5.5V3.7a1.2 1.2 0 00-1.2-1.2H3.7a1.2 1.2 0 00-1.2 1.2v5.6a1.2 1.2 0 001.2 1.2h1.8"/m/>'],
   castle: [STROKE, '<path d="M2.5 14V4h2v1.8h2V4h3v1.8h2V4h2v10zM6.5 14v-3a1.5 1.5 0 013 0v3"/m/>'],
 };
 

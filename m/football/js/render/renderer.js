@@ -2,6 +2,9 @@
 import * as THREE from "three";
 import { makeFieldTexture, makeCrowdTexture, badgeTexture, makeScoreboardCanvas, drawScoreboard, contrastText } from "./textures.js";
 import { TeamLook, PlayerModel } from "./players.js";
+import { RefCrew } from "./refs.js";
+import { Coaches } from "./coaches.js";
+import { buildCrowd, makeSeatTexture } from "./crowd.js";
 import { ROUTES, OFF_PLAY_BY_ID } from "../engine/playbook.js";
 import { fmtClock, ordinal } from "../engine/util.js";
 
@@ -37,6 +40,7 @@ export class GameRenderer {
 
   setQuality({ shadows = true, quality = "high" } = {}) {
     this.shadows = shadows;
+    this.quality = quality;
     this.renderer.shadowMap.enabled = shadows;
     const pr = Math.min(window.devicePixelRatio || 1, quality === "low" ? 1 : quality === "medium" ? 1.5 : 2);
     this.renderer.setPixelRatio(pr);
@@ -129,6 +133,8 @@ export class GameRenderer {
       m.blob = blob;
       this.models.push(m);
     }
+    this.refs = new RefCrew(root, { shadows, blobGeo: this.blobGeo, blobMat: this.blobMat });
+    this.coaches = new Coaches(root, { home, away, shadows, blobGeo: this.blobGeo, blobMat: this.blobMat });
     this.buildBall(root, ballFx);
     this.setQuality({ shadows, quality: this.quality || "high" });
   }
@@ -144,31 +150,68 @@ export class GameRenderer {
   }
 
   buildStadium(root, home, away, night, fieldStyle) {
-    const crowdTex = makeCrowdTexture(home, away, night);
-    this.crowdTex = crowdTex;
+    // seats under the crowd; on Low quality the old painted crowd stands in for the fans
+    const low = this.quality === "low";
+    const crowdTex = low ? makeCrowdTexture(home, away, night) : makeSeatTexture(home, night);
+    this.crowdTex = low ? crowdTex : null;
     const crowdMat = new THREE.MeshStandardMaterial({ map: crowdTex, roughness: 1, side: THREE.DoubleSide, emissive: night ? 0x111111 : 0x000000 });
-    const quad = (p0, p1, p2, p3, ur, vr, mat) => {
+    // Two tiers like a real stadium: a gentle lower bowl (about 22 degrees),
+    // a walkway, then an upper deck (about 30 degrees) behind a ribbon board.
+    // Distances are yards back from the front wall; heights are yards.
+    const TIERS = [{ d0: 0, y0: 2.2, d1: 27, y1: 13.1 }, { d0: 30.5, y0: 17.5, d1: 55, y1: 31.6 }];
+    const WALK = { d0: 27, d1: 30.5, y: 13.1 };
+    const DEPTH = 55;
+    const sx0 = HALF_W + 11, sx1 = sx0 + DEPTH, ez0 = END + 9, ez1 = ez0 + DEPTH, zl = 74, xl = 40;
+    const sections = [];
+    // A stand from its front edge (p0-p1) to its top edge (p3-p2), built in
+    // strips so the seat texture keeps its size where a corner fans out.
+    const section = (p0, p1, p2, p3, mat = crowdMat, seats = true, uvs = null) => {
+      const lerp3 = (u, v, t) => [u[0] + (v[0] - u[0]) * t, u[1] + (v[1] - u[1]) * t, u[2] + (v[2] - u[2]) * t];
+      const depth = Math.hypot(p3[0] - p0[0], p3[1] - p0[1], p3[2] - p0[2]);
+      const uScale = uvs ? uvs.u : low ? 21 : 16, vScale = uvs ? depth : low ? 23.6 : 1.35 * 8;
+      const strips = Math.max(1, Math.ceil(depth / vScale));
+      // text on a ribbon board reads left to right from the field
+      const ox = (p0[0] + p1[0]) / 2, oz = (p0[2] + p1[2]) / 2;
+      const flip = uvs && (p1[0] - p0[0]) * -oz + (p1[2] - p0[2]) * ox < 0;
+      const pos = [], uv = [], idx = [];
+      for (let i = 0; i <= strips; i++) {
+        const t = i / strips, L = lerp3(p0, p3, t), R = lerp3(p1, p2, t);
+        const len = Math.hypot(R[0] - L[0], R[1] - L[1], R[2] - L[2]);
+        pos.push(...L, ...R);
+        const u1 = len / uScale;
+        uv.push(flip ? u1 : 0, (t * depth) / vScale, flip ? 0 : u1, (t * depth) / vScale);
+        if (i) { const k = (i - 1) * 2; idx.push(k, k + 1, k + 3, k, k + 3, k + 2); }
+      }
       const g = new THREE.BufferGeometry();
-      g.setAttribute("position", new THREE.Float32BufferAttribute([...p0, ...p1, ...p2, ...p3], 3));
-      g.setAttribute("uv", new THREE.Float32BufferAttribute([0, 0, ur, 0, ur, vr, 0, vr], 2));
-      g.setIndex([0, 1, 2, 0, 2, 3]);
+      g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+      g.setIndex(idx);
       g.computeVertexNormals();
       const m = new THREE.Mesh(g, mat);
       m.receiveShadow = true;
       root.add(m);
-      return m;
+      if (seats) sections.push({ p0, p1, p2, p3 });
     };
-    const sx0 = HALF_W + 11, sx1 = HALF_W + 52, ez0 = END + 9, ez1 = END + 44, zl = 74, xl = 40;
-    for (const s of [-1, 1]) {
-      // sideline stands
-      quad([s * sx0, 2.2, -zl], [s * sx0, 2.2, zl], [s * sx1, 34, zl], [s * sx1, 34, -zl], 7, 2.2, crowdMat);
-      // end zone stands
-      quad([-xl, 2.2, s * ez0], [xl, 2.2, s * ez0], [xl, 28, s * ez1], [-xl, 28, s * ez1], 3.2, 2, crowdMat);
-    }
-    // corners
-    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-      quad([sx * sx0, 2.2, sz * zl], [sx * xl, 2.2, sz * ez0], [sx * xl, 28, sz * ez1], [sx * sx1, 34, sz * (zl + 30)], 1.6, 2, crowdMat);
-    }
+    // one call per tier: sideline (x = sx0 + d), end zone (z = ez0 + d) and the corners joining them
+    const ring = (d0, y0, d1, y1, mat, seats, uvs) => {
+      for (const s of [-1, 1]) {
+        // sideline stands (front edge first, listed so the fans face the field)
+        if (s > 0) section([sx0 + d0, y0, zl], [sx0 + d0, y0, -zl], [sx0 + d1, y1, -zl], [sx0 + d1, y1, zl], mat, seats, uvs);
+        else section([-sx0 - d0, y0, -zl], [-sx0 - d0, y0, zl], [-sx0 - d1, y1, zl], [-sx0 - d1, y1, -zl], mat, seats, uvs);
+        // end zone stands
+        section([-xl, y0, s * (ez0 + d0)], [xl, y0, s * (ez0 + d0)], [xl, y1, s * (ez0 + d1)], [-xl, y1, s * (ez0 + d1)], mat, seats, uvs);
+      }
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+        section([sx * (sx0 + d0), y0, sz * zl], [sx * xl, y0, sz * (ez0 + d0)], [sx * xl, y1, sz * (ez0 + d1)], [sx * (sx0 + d1), y1, sz * zl], mat, seats, uvs);
+      }
+    };
+    for (const t of TIERS) ring(t.d0, t.y0, t.d1, t.y1, crowdMat, true);
+    const concreteMat = new THREE.MeshStandardMaterial({ color: night ? 0x2a2d33 : 0x8a8d92, roughness: 1, side: THREE.DoubleSide });
+    // walkway between the tiers, and the back of the upper deck
+    ring(WALK.d0, WALK.y, WALK.d1, WALK.y, concreteMat, false);
+    ring(DEPTH, TIERS[1].y1, DEPTH, TIERS[1].y1 + 3, concreteMat, false);
+    this.standRibbon = { ring, d: WALK.d1, y0: WALK.y, y1: TIERS[1].y0 };
+    this.crowd = low ? null : buildCrowd(root, { home, away, night, sections, density: this.quality === "medium" ? 0.55 : 1 });
     // front walls with banner
     const bc = document.createElement("canvas");
     bc.width = 1024; bc.height = 64;
@@ -193,25 +236,42 @@ export class GameRenderer {
       w2.position.set(0, 1.2, s * (ez0 - 0.3));
       root.add(w2);
     }
-    // upper rim / roof
+    // ribbon board along the front of the upper deck
+    const ribbonTex = bt.clone();
+    ribbonTex.needsUpdate = true;
+    ribbonTex.wrapS = THREE.RepeatWrapping;
+    ribbonTex.repeat.set(1, 1);
+    const ribbonMat = new THREE.MeshStandardMaterial({ map: ribbonTex, roughness: 0.6, side: THREE.DoubleSide, emissive: night ? 0x333333 : 0x000000, emissiveMap: night ? ribbonTex : null });
+    const R = this.standRibbon;
+    R.ring(R.d, R.y0, R.d, R.y1, ribbonMat, false, { u: (R.y1 - R.y0) * 16 });
+    // roof canopies over the upper deck on both sidelines
     const rimMat = new THREE.MeshStandardMaterial({ color: 0x2b3038, roughness: 0.8, metalness: 0.3 });
+    const roofMat = new THREE.MeshStandardMaterial({ color: night ? 0x1c1f25 : 0x6f757e, roughness: 0.7, metalness: 0.2, side: THREE.DoubleSide });
     for (const s of [-1, 1]) {
-      const r1 = new THREE.Mesh(new THREE.BoxGeometry(3, 6, zl * 2 + 40), rimMat);
-      r1.position.set(s * (sx1 + 1.5), 36, 0);
-      root.add(r1);
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(24, 0.8, zl * 2 + 10), roofMat);
+      roof.position.set(s * (sx1 - 9), 41, 0);
+      roof.rotation.z = -s * 0.1; // tilted up toward the field
+      root.add(roof);
+      const edge = new THREE.Mesh(new THREE.BoxGeometry(0.8, 2, zl * 2 + 10), rimMat);
+      edge.position.set(s * (sx1 - 21), 42.2, 0);
+      root.add(edge);
+      // back wall holding the roof up
+      const back = new THREE.Mesh(new THREE.BoxGeometry(2, 41, zl * 2 + 10), rimMat);
+      back.position.set(s * (sx1 + 2), 20.5, 0);
+      root.add(back);
       const r2 = new THREE.Mesh(new THREE.BoxGeometry(xl * 2 + 30, 5, 3), rimMat);
-      r2.position.set(0, 30, s * (ez1 + 1.5));
+      r2.position.set(0, TIERS[1].y1 + 2.5, s * (ez1 + 1.5));
       root.add(r2);
     }
     // light towers
     const poleMat = new THREE.MeshStandardMaterial({ color: 0x9aa0a8, metalness: 0.6, roughness: 0.4 });
     const lampMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: night ? 0xfff6dd : 0x555555, emissiveIntensity: night ? 2.4 : 0.4 });
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.9, 56, 8), poleMat);
-      pole.position.set(sx * (sx1 + 6), 28, sz * (END + 34));
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 1, 64, 8), poleMat);
+      pole.position.set(sx * (sx1 - 2), 32, sz * (ez0 + 30));
       root.add(pole);
       const lamp = new THREE.Mesh(new THREE.BoxGeometry(12, 6, 1.2), lampMat);
-      lamp.position.set(sx * (sx1 + 6), 58, sz * (END + 34));
+      lamp.position.set(sx * (sx1 - 2), 66, sz * (ez0 + 30));
       lamp.lookAt(0, 0, 0);
       root.add(lamp);
       if (night) {
@@ -402,6 +462,8 @@ export class GameRenderer {
       md.blob.visible = !this.shadows;
       md.blob.position.set(b.x, 0.015, b.z);
     }
+    if (this.refs) this.refs.update(dt, m, view, bodies, B, this.camera, this.shadows);
+    if (this.coaches) this.coaches.update(dt, m, view, B, this.shadows);
     this.updateBall(dt, B, m);
     this.updateMarkers(dt, m, view, bodies, B);
     this.updateWeather(dt);
@@ -412,10 +474,9 @@ export class GameRenderer {
       for (const f of this.windFlags) { f.rotation.y = Math.atan2(w.x, w.z) + Math.sin(this.time * 6) * 0.15 * (w.speed || 1); }
     }
     // crowd shimmer
-    if (this.crowdTex) {
-      this.excite = Math.max(0, this.excite - dt * 0.35);
-      this.crowdTex.offset.y = Math.sin(this.time * 18) * 0.004 * this.excite;
-    }
+    this.excite = Math.max(0, this.excite - dt * 0.35);
+    if (this.crowdTex) this.crowdTex.offset.y = Math.sin(this.time * 18) * 0.004 * this.excite;
+    if (this.crowd) this.crowd.update(this.time, Math.min(1, this.excite));
     this.updateCamera(dt, m, view, B);
     this.renderer.render(this.scene, this.camera);
   }
@@ -677,6 +738,7 @@ export class GameRenderer {
 
   // ------------------------------------------------------------------ camera
   setCameraMode(mode) { this.cam.mode = mode; }
+  setCustomCamera(c) { this.cam.custom = { h: c.h ?? 10, d: c.d ?? 16, a: c.a ?? 0 }; }
 
   // forward direction (+1/-1 along z) for the "behind" camera; locked per play
   lockCamera(m, user) {
@@ -696,6 +758,8 @@ export class GameRenderer {
   focusPoint(m, B, view) {
     const P = m.play;
     const p = V(B.x, 0, B.z);
+    // the Gatorade shower: look at the winning coach
+    if (m.phase === "final" && m.gatorade && !view.replay) return V(m.gatorade.x - m.gatorade.side * 4, 0, m.gatorade.z);
     if (!P || view.replay) return p;
     if (m.phase === "presnap" || m.phase === "playcall") {
       const f = this.cam.fwd;
@@ -734,6 +798,16 @@ export class GameRenderer {
       const zf = clampN(focus.z, -55, 55);
       pos = V(side * (HALF_W + 30) * z, 21 * z, zf - f * 4);
       look = V(focus.x * 0.4, 0, zf + f * 3);
+    } else if (C.mode === "custom") {
+      // your own view: height, distance and angle (0 = behind the play, 90 = from the sideline)
+      const cc = C.custom || { h: 10, d: 16, a: 0 };
+      const a = (cc.a * Math.PI) / 180;
+      const side = -f;
+      const zf = clampN(focus.z, -55, 55);
+      pos = V(focus.x * (1 - Math.sin(a)) + side * Math.sin(a) * cc.d * z, cc.h * z, zf - f * Math.cos(a) * cc.d * z);
+      look = V(focus.x * (1 - Math.sin(a) * 0.6), 1, zf + f * (2 + 5 * Math.cos(a)));
+      const lim = END + 8;
+      if (Math.abs(pos.z) > lim) pos.z = Math.sign(pos.z) * lim;
     } else if (C.mode === "high") {
       pos = V(focus.x * 0.6, 30 * z, focus.z - f * 22 * z);
       look = V(focus.x * 0.8, 0, focus.z + f * 8);
@@ -780,6 +854,19 @@ export class GameRenderer {
 
   shake(a = 0.6) { this.cam.shake = Math.max(this.cam.shake, a); }
   cheer(level = 1) { this.excite = Math.max(this.excite, level); }
+
+  // screen -> spot on the field (y = 0), or null if the pointer is above the horizon
+  groundPoint(clientX, clientY) {
+    const r = this.canvas.getBoundingClientRect();
+    if (!r.width || !r.height) return null;
+    const ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndc, this.camera);
+    const o = ray.ray.origin, d = ray.ray.direction;
+    if (d.y >= -1e-4) return null;
+    const t = -o.y / d.y;
+    return { x: o.x + d.x * t, z: o.z + d.z * t };
+  }
 
   // world -> screen (for DOM overlays)
   project(x, y, z) {

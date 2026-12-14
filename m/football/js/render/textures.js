@@ -1,5 +1,6 @@
 // Procedural canvas textures: field, end zones, crowd, jersey numbers, logos, scoreboard.
 import * as THREE from "three";
+import { drawLogo } from "./logos.js";
 
 const PX_PER_YD = 24;
 
@@ -13,6 +14,13 @@ export function contrastText(hex) {
   const c = new THREE.Color(hex);
   const l = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
   return l > 0.55 ? "#111111" : "#ffffff";
+}
+
+// WCAG contrast ratio between two colors (1 = identical, 21 = black on white).
+function contrastRatio(a, b) {
+  const lum = (hex) => { const c = new THREE.Color(hex); return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b; };
+  const la = lum(a), lb = lum(b);
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
 }
 
 function shade(hex, amt) {
@@ -49,20 +57,23 @@ export function makeFieldTexture({ home, away, style = "classic", snow = false, 
   }
   // end zones in team colors
   const ez = (z0, team) => {
-    g.fillStyle = style === "neon" ? "#05080b" : shade(team.primary, -0.05);
+    const bg = style === "neon" ? "#05080b" : shade(team.primary, -0.05);
+    g.fillStyle = bg;
     g.fillRect(X(-26.667), Z(z0), 53.333 * PX_PER_YD, 10 * PX_PER_YD);
+    // a custom team can pick a logo color that matches its main color: keep the name readable
+    const ink = contrastRatio(team.secondary, bg) >= 1.6 ? team.secondary : contrastText(bg);
     g.save();
     g.translate(X(0), Z(z0 + 5));
     g.rotate(z0 > 0 ? Math.PI : 0);
     g.font = `900 ${Math.round(6.2 * PX_PER_YD)}px "Arial Black", Impact, sans-serif`;
     g.textAlign = "center"; g.textBaseline = "middle";
     g.lineWidth = 0.5 * PX_PER_YD;
-    g.strokeStyle = style === "neon" ? team.primary : shade(team.secondary, -0.1);
+    g.strokeStyle = style === "neon" ? team.primary : shade(ink, -0.1);
     const word = team.name.toUpperCase();
     const sx = Math.min(1, (44 * PX_PER_YD) / g.measureText(word).width);
     g.scale(sx, 1);
     g.strokeText(word, 0, 0);
-    g.fillStyle = style === "neon" ? "#ffffff" : team.secondary;
+    g.fillStyle = style === "neon" ? "#ffffff" : ink;
     g.fillText(word, 0, 0);
     g.restore();
   };
@@ -145,22 +156,7 @@ export function makeFieldTexture({ home, away, style = "classic", snow = false, 
   return { tex, W, L };
 }
 
-export function drawLogo(g, x, y, r, team, neon = false) {
-  g.save();
-  g.translate(x, y);
-  g.beginPath(); g.arc(0, 0, r, 0, Math.PI * 2);
-  g.fillStyle = neon ? "rgba(0,0,0,0.6)" : team.primary; g.fill();
-  g.lineWidth = r * 0.12; g.strokeStyle = team.secondary; g.stroke();
-  g.beginPath(); g.arc(0, 0, r * 0.8, 0, Math.PI * 2);
-  g.lineWidth = r * 0.04; g.strokeStyle = team.accent || "#ffffff"; g.stroke();
-  g.fillStyle = team.secondary;
-  g.font = `900 ${Math.round(r * (team.abbr.length > 2 ? 0.78 : 0.95))}px "Arial Black", Impact, sans-serif`;
-  g.textAlign = "center"; g.textBaseline = "middle";
-  g.lineWidth = r * 0.06; g.strokeStyle = team.accent || "#000";
-  g.strokeText(team.abbr, 0, r * 0.05);
-  g.fillText(team.abbr, 0, r * 0.05);
-  g.restore();
-}
+export { drawLogo };
 
 export function makeLogoTexture(team, size = 256) {
   const c = canvas(size, size);

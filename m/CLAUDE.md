@@ -24,6 +24,9 @@
 - XP is kept and awarded only by the Worker (`worker/xp.js`, `xpPlayers/{uid}`); `/carzzy-xp.js` (loaded by `nav-bar.js`) shows it in the navbar and reports play. Non-staff get 403 until it launches.
 - Games report rounds with `cz-xp-round-start` / `cz-xp-round-end` window events; add a game's id, par score, max score and minimum round length to `GAMES` in `worker/xp.js`. Only Rhythm Runner and Mastermind singleplayer report rounds; other game pages earn active-minute XP (`GAME_PAGES` there and `isGamePage` in `/carzzy-xp.js`). Autoclicker and automated-mouse checks are in `judgeActivity` there.
 
+## Realtime Database
+- Rules live in `database.rules.json` and are deployed by `.github/workflows/staff-roles.yml` (with `firestore.rules`). Deploying replaces every Realtime Database rule, so any new path must be added there. `lobbies` is Mastermind multiplayer; `footballRooms` is Football online multiplayer (`football/js/online.js`).
+
 ## Staff roles
 - Staff are listed in `.github/staff.json` (UID → role: owner, admin, developer, moderator, tester), synced to `staffRoles/{uid}` by `.github/workflows/staff-roles.yml`. Any role passes the under-construction gates and shows a tag on leaderboards. UIDs in its `hiddenFromLeaderboards` list never appear on any leaderboard (enforced in `worker/leaderboard.js` and the sync). The sync deletes `staffRoles` docs not in the file, so never add staff any other way. That workflow also runs on every `firestore.rules` change.
 
@@ -39,3 +42,6 @@
 - `admin.carzzyapps.com` uses a separate Firebase project: never share sign-in with it (excluded in `nav-bar.js` and `worker/shared-session.js`).
 - Subdomains are separate repos with their own Workers: `admin`, `support` (CARZZYAPPS org) and `code` (CarzzyCoder). `support` builds with Jekyll and copies `_includes/navbar.html` and `site-footer.html` from this repo when it builds; `.github/workflows/update-subdomains.yml` starts that build whenever either changes, and loads `https://www.carzzyapps.com/nav-bar.js`, so keep `nav-bar.js` working when loaded from another origin (use `CZ_SITE` for links and redirects to the main site).
 - Sign-in is shared across subdomains (`worker/shared-session.js` + the shared-session code in `nav-bar.js`). The navbar's name/photo go in the `cz_nav` cookie so subdomains can show them instantly. After a shared sign-in, only www pages reload; a subdomain page with its own Firebase should add `<meta name="cz-reload-on-shared-sign-in">` or listen for the `cz-shared-sign-in` event.
+
+## Dialogs
+- Never use `alert()`, `confirm()` or `prompt()`. Use an in-page modal instead, unless I say otherwise.

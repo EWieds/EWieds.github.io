@@ -7,15 +7,29 @@ import { TEAMS, makeTeam, setPlayerSerial } from "./engine/data.js";
 import { fmtClock } from "./engine/util.js";
 import { ROUTE_LABELS } from "./engine/playbook.js";
 import * as S from "./engine/season.js";
-import { loadProfile, saveProfile, recordGame, recordSeasonEvent, saveSeason, setStorage } from "./engine/progress.js";
-import { loadCloudSave, cloudStore, setCloudErrorHandler, isSignedIn } from "./cloud.js";
+import { loadProfile, saveProfile, recordGame, recordSeasonEvent, saveSeason, loadSeason, deleteSeason, setStorage, loadLiveGame, saveLiveGame, clearLiveGame } from "./engine/progress.js";
+import { loadCloudSave, cloudStore, setCloudErrorHandler, setBeforeHide, isSignedIn } from "./cloud.js";
 import { Hud } from "./ui/hud.js";
+import { deleteLogos, uploadedLogoOf } from "./logo-upload.js";
+import { loadLogoImage } from "./render/logos.js";
+import { teamFromPick, lookOfPick, teamsClash, cleanOnlineTeam } from "./custom-teams.js";
 import { Screens } from "./ui/screens.js";
 import { h, toast } from "./ui/dom.js";
 import { svg } from "./ui/icons.js";
+import { Tutorial, LESSONS } from "./tutorial.js";
+import { quickMatch, createPrivate, joinCode, cleanCode } from "./online.js";
+import { packState, packStats, unpackInput, packInput, Mirror, DELAY } from "./online-game.js";
 
 const PAD_TO_KEY = { up: "ArrowUp", down: "ArrowDown", left: "ArrowLeft", right: "ArrowRight", action: "Enter", pause: "Escape", switch: "KeyE", cycle: "KeyQ", spin: "Escape" };
 const REPLAY_MAX = 60 * 14;
+
+// how often (ms) a season game in progress is saved while it's being played
+const LIVE_SAVE_EVERY = 5000;
+// online games: how often the host sends the game (ms) while a play is on, and between plays
+const SEND_LIVE = { direct: 1000 / 30, relay: 1000 / 15 };
+const SEND_IDLE = 200;
+// commands a guest's prompts can send to the host
+const GUEST_CMDS = new Set(["submitPlay", "callTimeout", "coinToss", "coinChoice", "choosePAT", "continueHalftime"]);
 
 class App {
   constructor() {
@@ -37,16 +51,19 @@ class App {
     this.pendingSwitch = false;
     this.heldPresses = new Set();
     this.lastResults = null;
+    this.room = null;      // online room (lobby and game)
+    this.online = null;    // online game in progress: { host|guest, team, opp, ... }
     this.applySettings();
     this.input.onKeyDown((code, e) => this.onKey(code, e));
     const wake = () => this.audio.ensure();
     window.addEventListener("pointerdown", wake);
     window.addEventListener("keydown", wake);
     window.addEventListener("resize", () => this.renderer.resize());
-    document.addEventListener("visibilitychange", () => { if (document.hidden && this.mode === "game" && !this.paused) this.pause(); });
+    document.addEventListener("visibilitychange", () => { if (document.hidden && this.mode === "game" && !this.paused && !this.online) this.pause(); });
     this.startAttract();
     this.screens.show("main");
     this.tick = this.tick.bind(this);
+    setInterval(() => this.hostBackground(), 500);
     requestAnimationFrame(this.tick);
     const boot = document.getElementById("boot");
     if (boot) { boot.classList.add("gone"); setTimeout(() => boot.remove(), 700); }
@@ -59,6 +76,7 @@ class App {
     this.audio.setVolume(st.volume);
     this.renderer.setQuality({ shadows: st.shadows, quality: st.quality });
     if (this.mode === "game") this.renderer.setCameraMode(st.camera);
+    this.renderer.setCustomCamera({ h: st.camHeight, d: st.camDist, a: st.camAngle });
   }
 
   // ---------------------------------------------------------------- attract mode (CPU vs CPU behind the menus)
@@ -78,12 +96,23 @@ class App {
 
   // ---------------------------------------------------------------- starting games
   startMatch(cfg) {
+    this.tutorial?.destroy();
+    this.tutorial = null;
     this.gameCfg = cfg;
     const st = this.settings;
+    this.online = cfg.online || null;
     this.match = new Match({
       home: cfg.home, away: cfg.away, user: cfg.user, difficulty: cfg.difficulty, qtrMin: cfg.qtrMin,
       weather: cfg.weather, night: cfg.time === "night", playoff: !!cfg.playoff, coachLevel: this.profile.level,
+      // season playoff games and the championship (quick games also play playoff overtime rules)
+      postseason: cfg.mode === "season" && !!cfg.playoff,
+      // online: both teams are played by people
+      humans: !!cfg.online, seed: cfg.seed,
     });
+    if (this.online) {
+      Object.assign(this.online, { presses: new Set(), click: false, sentAt: 0, sentKey: "", sendAt: 0, pendingEv: [], statsKey: "", statsAt: 0, remote: null, remoteAt: 0, remotePresses: new Set(), remoteClick: false, rtt: null, pingAt: 0, lagQ: [], lagLast: null });
+      if (this.online.guest) this.online.mirror = new Mirror(this.match, DELAY[this.room?.linkKind || "relay"]);
+    }
     this.renderer.build({ home: cfg.home, away: cfg.away, weather: cfg.weather, time: cfg.time, fieldStyle: st.fieldStyle, ballFx: st.ballFx, shadows: st.shadows });
     this.renderer.setCameraMode(st.camera);
     this.renderer.lockCamera(this.match, cfg.user);
@@ -100,36 +129,123 @@ class App {
     this.input.clear();
     this.audio.ensure();
     this.audio.cheer(0.7);
+    this.liveSavedAt = 0;
+    let midPlay = false;
+    if (cfg.resume) {
+      try {
+        this.match.restore(cfg.resume);
+        const ph = this.match.phase;
+        midPlay = ph === "live" || ph === "whistle" || (ph === "presnap" && this.match.play?.kind !== "kickoff");
+      } catch (err) { console.error("Couldn't resume the saved game.", err); }
+    }
+    if (cfg.mode === "season") this.saveLive();
     const T = this.match.teams;
-    this.hud.banner({ text: `${T[1].def.name} at ${T[0].def.name}`, sub: `${cfg.mode === "season" ? (cfg.playoff ? "Playoffs" : S.weekLabel(this.league)) : "Quick Game"} · ${cfg.weather === "clear" ? "Clear skies" : cfg.weather} · ${cfg.time}`, kind: "info", dur: 3 });
+    this.hud.banner({ text: `${T[1].def.name} at ${T[0].def.name}`, sub: `${cfg.mode === "season" ? (cfg.playoff ? "Playoffs" : S.weekLabel(this.league)) : cfg.mode === "tutorial" ? "Tutorial" : cfg.mode === "online" ? `Online vs ${this.room?.opponentName || "Guest"}` : "Quick Game"} · ${cfg.weather === "clear" ? "Clear skies" : cfg.weather} · ${cfg.time}`, kind: "info", dur: 3 });
+    // Picking up in the middle of a play: start paused so the player can get ready.
+    if (midPlay) this.pause();
+  }
+
+  // ---------------------------------------------------------------- tutorial lessons (see tutorial.js)
+  startTutorial(id) {
+    const team = (tid) => makeTeam(TEAMS.find((t) => t.id === tid));
+    this.startMatch({ mode: "tutorial", lesson: id, home: team("LV"), away: team("BOS"), user: 0, difficulty: 0, qtrMin: 15, weather: "clear", time: "day" });
+    this.tutorial = new Tutorial(this, id);
+    this.tutorial.begin();
+  }
+
+  tutorialComplete() {
+    const T = this.tutorial;
+    if (!T) return;
+    const i = LESSONS.findIndex((l) => l.id === T.lesson.id);
+    const next = LESSONS[i + 1];
+    this.paused = true;
+    const choices = [
+      next ? { label: "Next lesson", sub: next.title, fn: () => this.startTutorial(next.id) } : null,
+      { label: "Keep practicing", sub: "Stay on the field", fn: () => this.resume() },
+      { label: "All lessons", fn: () => this.quitGame() },
+    ].filter(Boolean);
+    this.hud.showModal("LESSON COMPLETE", `You finished the ${T.lesson.title} lesson.${next ? "" : " That's every lesson: you're ready for a real game!"}`, choices);
+    this.hud.modal.onEsc = () => this.resume();
+    this.prompt = "pause";
   }
 
   rematch() {
     const c = this.gameCfg;
     if (!c) return;
     // fresh copies of the teams so energy and injuries reset
-    const fresh = (t) => makeTeam(TEAMS.find((d) => d.id === t.id));
+    const fresh = (t) => { const d = TEAMS.find((x) => x.id === t.id); return d ? makeTeam(d) : t; };
     this.startMatch({ ...c, home: fresh(c.home), away: fresh(c.away) });
   }
 
   // ---------------------------------------------------------------- season flow
   openSeason(L, isNew = false) {
     this.league = L;
+    S.refreshLeagueTeams(L);
+    // uploaded team logos: redraw the hub once they've loaded
+    for (const T of L.teams) {
+      const url = uploadedLogoOf(T);
+      if (url) loadLogoImage(url).then((ok) => { if (ok && this.league === L && this.screens.cur === "hub") this.screens.show("hub"); });
+    }
     let n = 0;
     for (const t of L.teams) n += t.roster.length;
     setPlayerSerial(100000 + n * 7 + L.year * 1000);
     if (isNew) { this.lastResults = null; this.screens.hubTab = "overview"; }
+    if (isNew) clearLiveGame();
     this.saveLeague();
     this.screens.show("hub");
   }
 
+  // Deletes the saved season (and any season game in progress) for good.
+  deleteLeague() {
+    const L = this.league || loadSeason();
+    if (L) deleteLogos(uploadedLogoOf(S.teamById(L, L.userTeam)));
+    deleteSeason();
+    this.league = null;
+    this.lastResults = null;
+    this.gameCfg = null;
+    this.screens.hubTab = "overview";
+  }
+
   saveLeague() { if (this.league && !saveSeason(this.league)) toast("Couldn't save your season.", "bad"); }
+
+  // ---- season games can be left and continued another time. The game is
+  // saved as it's played, mid-play included: the last play call, kickoff or
+  // extra point plus every input since (see Match.snapshot). Reloading or
+  // leaving during a bad play doesn't undo it.
+  saveLive(force = true) {
+    const m = this.match, g = this.gameCfg?.game, L = this.league;
+    if (this.mode !== "game" || !m || !g || !L || m.final || this.gameCfg.mode !== "season") return;
+    const now = performance.now();
+    if (!force && now - (this.liveSavedAt || 0) < LIVE_SAVE_EVERY) return;
+    const snap = m.snapshot();
+    if (!snap) return;
+    this.liveSavedAt = now;
+    const c = this.gameCfg;
+    saveLiveGame({ year: L.year, week: L.week, home: g.home, away: g.away, weather: c.weather, time: c.time, snap });
+  }
+
+  // The saved, unfinished season game for this week, if there is one.
+  savedSeasonGame() {
+    const L = this.league, live = loadLiveGame();
+    if (!L || !live) return null;
+    const g = S.userGame(L);
+    if (!g || g.played || live.year !== L.year || live.week !== L.week || g.home !== live.home || g.away !== live.away) return null;
+    return live;
+  }
 
   playSeasonGame() {
     const L = this.league;
     const g = S.userGame(L);
     if (!g) return;
     const home = S.teamById(L, g.home), away = S.teamById(L, g.away);
+    const live = this.savedSeasonGame();
+    if (live) {
+      this.startMatch({
+        mode: "season", home, away, user: g.home === L.userTeam ? 0 : 1, difficulty: L.difficulty, qtrMin: L.qtrMin,
+        weather: live.weather, time: live.time, playoff: L.phase === "playoffs", game: g, resume: live.snap,
+      });
+      return;
+    }
     const r = Math.random();
     const late = L.phase === "playoffs" || L.week >= (L.schedule.length * 0.6);
     const weather = r < 0.5 ? "clear" : r < 0.68 ? "cloudy" : r < 0.83 ? "rain" : r < (late ? 0.95 : 0.88) ? "snow" : "wind";
@@ -141,6 +257,7 @@ class App {
   }
 
   simSeasonGame() {
+    clearLiveGame();
     const L = this.league;
     const g = S.userGame(L);
     S.simWeek(L, true);
@@ -215,10 +332,11 @@ class App {
     if (cfg.mode === "season") {
       const L = this.league;
       const g = cfg.game;
+      clearLiveGame();
       S.recordUserGame(L, g, m);
       const u = m.userTeam;
       const won = m.winner === u;
-      if (L.phase === "playoffs") subtitle = won ? (g.final ? "CHAMPIONS!" : "On to the CFL Championship!") : "Your playoff run is over.";
+      if (L.phase === "playoffs") subtitle = won ? (g.final ? "CHAMPIONS!" : "On to the Carzzy Cup!") : "Your playoff run is over.";
       const extra = this.completeWeek();
       rewards.items.push(...extra.items);
       rewards.levelUps.push(...extra.levelUps);
@@ -226,6 +344,8 @@ class App {
       rewards.achievements.push(...extra.achievements);
       rewards.xp += extra.xp;
       if (!subtitle) subtitle = `${S.teamName(L, L.userTeam)} · ${S.recordOf(L, L.userTeam)}`;
+    } else if (cfg.mode === "online") {
+      subtitle = `Online game vs ${this.room?.opponentName || "Guest"}`;
     } else {
       subtitle = "Quick Game";
     }
@@ -235,14 +355,20 @@ class App {
     this.paused = false;
     if (rewards.levelUps.length) this.audio.ui("level");
     this.screens.show("post", { match: m, rewards, mode: cfg.mode, subtitle });
+    if (this.online) this.endOnlineGame();
   }
 
   quitGame() {
+    if (this.online) { this.room?.send({ t: "bye" }); this.leaveOnline(); }
+    this.saveLive();
     this.hud.hide();
     this.paused = false;
     const cfg = this.gameCfg;
+    this.tutorial?.destroy();
+    this.tutorial = null;
     this.startAttract();
     if (cfg?.mode === "season" && this.league) this.screens.show("hub");
+    else if (cfg?.mode === "tutorial") this.screens.show("tutorial");
     else this.screens.show("main");
   }
 
@@ -250,6 +376,8 @@ class App {
   submitUserPlay(id, flip = 1, tempo = "normal") {
     const m = this.match;
     if (!m || m.phase !== "playcall") return;
+    if (this.tutorial && !this.tutorial.allowPlay(id)) return;
+    if (this.online?.guest) { this.cmd("submitPlay", id, flip, tempo); this.input.clear(); return; }
     m.submitPlay(id, flip, tempo);
     this.hud.closeOverlay();
     this.prompt = null;
@@ -261,17 +389,36 @@ class App {
     if (this.mode !== "game" || !m) return;
     const u = m.userTeam;
     if (m.teams[u].timeouts <= 0) { toast("No timeouts left.", "bad"); return; }
+    if (this.online?.guest) { this.room?.send({ t: "cmd", n: "callTimeout", a: [] }); return; }
     if (!m.callTimeout(u)) toast("You can't call a timeout right now.", "info");
     else if (this.hud.pc) this.hud.pc.renderFoot();
   }
 
+  // The player under the pointer (his body or the number badge over his head), or -1.
+  pickPlayer(sx, sy) {
+    const m = this.match;
+    if (!m) return -1;
+    const r = this.renderer.canvas.getBoundingClientRect();
+    let best = -1, bd = 46;
+    m.bodies.forEach((b, i) => {
+      if (!b.rp) return;
+      for (const y of [0.4, 1.2, 2.85]) {
+        const p = this.renderer.project(b.x, y, b.z);
+        if (!p.vis) continue;
+        const d = Math.hypot(p.x + r.left - sx, p.y + r.top - sy);
+        if (d < bd) { bd = d; best = i; }
+      }
+    });
+    return best;
+  }
+
   cycleCamera() {
-    const modes = ["behind", "broadcast", "high"];
+    const modes = ["behind", "broadcast", "high", "custom"];
     const st = this.settings;
     st.camera = modes[(modes.indexOf(st.camera) + 1) % modes.length];
     this.renderer.setCameraMode(st.camera);
     saveProfile(this.profile);
-    toast(`Camera: ${st.camera === "behind" ? "Behind the play" : st.camera === "broadcast" ? "Broadcast" : "All-22 high"}`);
+    toast(`Camera: ${{ behind: "Behind the play", broadcast: "Broadcast", high: "All-22 high", custom: "Custom (set it up in Settings)" }[st.camera]}`);
   }
 
   pause() {
@@ -292,12 +439,14 @@ class App {
     const m = this.match;
     const cfg = this.gameCfg;
     const body = h("div", { class: "center muted" },
-      `${m.teams[1].abbr} ${m.teams[1].score} – ${m.teams[0].abbr} ${m.teams[0].score} · ${m.quarter > 4 ? "OT" : "Q" + m.quarter} ${fmtClock(m.clock)}`);
+      `${m.teams[1].abbr} ${m.teams[1].score} – ${m.teams[0].abbr} ${m.teams[0].score} · ${m.quarter > 4 ? "OT" : "Q" + m.quarter} ${fmtClock(m.clock)}`,
+      this.online ? h("div", { class: "small", style: { marginTop: "6px" } }, "Online game: the clock keeps running while this menu is open.") : null);
     this.hud.showModal("PAUSED", body, [
       { label: "Resume", fn: () => this.resume() },
       { label: "Controls", fn: () => this.showHelpModal() },
       { label: "Settings", fn: () => this.showSettingsModal() },
-      { label: cfg.mode === "season" ? "Quit game" : "Quit to menu", sub: cfg.mode === "season" ? "Game stays unplayed" : "", fn: () => this.quitGame() },
+      cfg.mode === "online" ? { label: "Leave game", sub: "Ends the game for both of you", fn: () => this.quitGame() }
+        : { label: cfg.mode === "season" ? "Save and quit" : cfg.mode === "tutorial" ? "Quit lesson" : "Quit to menu", sub: cfg.mode === "season" ? "Continue this game another time" : "", fn: () => this.quitGame() },
     ], { kind: "pause" });
     this.hud.modal.onEsc = () => this.resume();
     this.prompt = "pause";
@@ -321,6 +470,7 @@ class App {
   // ---------------------------------------------------------------- instant replay
   recordReplayFrame() {
     const m = this.match;
+    if (this.online) return;
     if (m.play !== this.replayPlay) { this.replayBuf = []; this.replayPlay = m.play; }
     const bodies = m.bodies.map((b) => ({
       idx: b.idx, team: b.team, rp: b.rp, slot: b.slot, pos: b.pos, x: b.x, y: b.y, z: b.z, vx: b.vx, vz: b.vz, face: b.face,
@@ -337,6 +487,7 @@ class App {
 
   startReplay() {
     const m = this.match;
+    if (this.online) { toast("Replays aren't available in online games."); return; }
     if (!this.replayBuf.length || !["playcall", "whistle", "break", "pat", "halftime"].includes(m.phase)) { toast("No replay available right now."); return; }
     this.replay = { f: 0, speed: 0.55 };
     this.replayEl = h("div", { class: "replaytag" }, h("span", { html: svg("replay") }), " REPLAY", h("small", null, "any key to skip"));
@@ -359,32 +510,40 @@ class App {
     const u = m.userTeam;
     if (this.paused) return;
     let want = null;
-    if (m.phase === "cointoss") want = "coin";
+    const two = !!this.online;
+    // online: the visiting team calls the toss and the other player waits
+    if (m.phase === "cointoss") want = !two || u === 1 ? "coin" : "coinwait";
     else if (m.phase === "coinchoice" && m.coinWinner === u) want = "choice";
+    else if (m.phase === "coinchoice" && two) want = "choicewait";
     else if (m.phase === "playcall") { const need = m.needsUserCall(); if (need) want = `pc-${need}`; }
     else if (m.phase === "pat" && m.patTeam === u) want = "pat";
     else if (m.phase === "halftime") want = "half";
     if (want === this.prompt) return;
+    const opp = this.room?.opponentName || "your opponent";
     if (this.prompt) this.hud.closeOverlay();
     this.prompt = want;
     if (!want) return;
     if (want === "coin") {
       this.hud.showModal("COIN TOSS", `You're the ${u === 0 ? "home" : "visiting"} team. Call it in the air!`, [
-        { label: "Heads", fn: () => m.coinToss("heads") },
-        { label: "Tails", fn: () => m.coinToss("tails") },
+        { label: "Heads", fn: () => this.cmd("coinToss", "heads") },
+        { label: "Tails", fn: () => this.cmd("coinToss", "tails") },
       ]);
+    } else if (want === "coinwait") {
+      this.hud.showModal("COIN TOSS", `The visiting team calls the toss. Waiting for ${opp}...`, []);
+    } else if (want === "choicewait") {
+      this.hud.showModal("COIN TOSS", `${m.teams[m.coinWinner].def.city} ${m.teams[m.coinWinner].def.name} won the toss. Waiting for ${opp} to choose...`, []);
     } else if (want === "choice") {
       this.hud.showModal("YOU WON THE TOSS", "Do you want the ball first?", [
-        { label: "Receive", sub: "Get the ball now", fn: () => m.coinChoice("receive") },
-        { label: "Kick", sub: "Defer: ball to start the 2nd half", fn: () => m.coinChoice("kick") },
+        { label: "Receive", sub: "Get the ball now", fn: () => this.cmd("coinChoice", "receive") },
+        { label: "Kick", sub: "Defer: ball to start the 2nd half", fn: () => this.cmd("coinChoice", "kick") },
       ]);
     } else if (want.startsWith("pc-")) {
       this.hud.openPlaycall(want.slice(3), m, { user: u });
     } else if (want === "pat") {
       const d = m.teams[u].score - m.teams[1 - u].score;
       this.hud.showModal("TOUCHDOWN! TRY FOR POINTS", `You ${d > 0 ? "lead" : d < 0 ? "trail" : "are tied"}${d ? ` by ${Math.abs(d)}` : ""} · ${m.quarter > 4 ? "OT" : "Q" + m.quarter} ${fmtClock(m.clock)}`, [
-        { label: "Kick PAT", sub: "1 point · from the 15", fn: () => m.choosePAT("kick") },
-        { label: "Go for two", sub: "2 points · from the 2", fn: () => m.choosePAT("two") },
+        { label: "Kick PAT", sub: "1 point · from the 15", fn: () => this.cmd("choosePAT", "kick") },
+        { label: "Go for two", sub: "2 points · from the 2", fn: () => this.cmd("choosePAT", "two") },
       ]);
     } else if (want === "half") {
       const T = m.teams;
@@ -396,7 +555,7 @@ class App {
           row("Rushing", T[1].stats.rushYds, T[0].stats.rushYds), row("First downs", T[1].stats.firstDowns, T[0].stats.firstDowns),
           row("Turnovers", T[1].stats.turnovers, T[0].stats.turnovers))),
         h("div", { class: "small muted center", style: { marginTop: "8px" } }, "Players got a breather: energy restored."));
-      this.hud.showModal("HALFTIME", body, [{ label: "Start 2nd half", fn: () => m.continueHalftime() }]);
+      this.hud.showModal("HALFTIME", body, [{ label: "Start 2nd half", fn: () => this.cmd("continueHalftime") }]);
     }
   }
 
@@ -415,6 +574,8 @@ class App {
       return;
     }
     for (const e of events) {
+      // online: the other player's own callouts and sounds
+      if (this.online && ((e.only != null && e.only !== user) || (e.side != null && e.side !== user))) continue;
       switch (e.t) {
         case "banner": if (loud) this.hud.banner(e); break;
         case "setup": R.lockCamera(m, user); if (e.kind !== "kickoff") this.replayBuf = []; break;
@@ -424,6 +585,7 @@ class App {
         case "hit": A.hit(e.power); if (e.power >= 0.85) R.shake(0.5 * e.power); break;
         case "kick": A.kick(); break;
         case "whistle": A.whistle(); break;
+        case "phase": if (this.gameCfg?.mode === "season") this.saveLive(); break;
         case "timeout": A.whistle(); break;
         case "flag": A.flag(); break;
         case "doink": A.doink(); break;
@@ -479,6 +641,318 @@ class App {
     this.screens.onKey(code);
   }
 
+  // The final whistle: celebrate, then the postgame screen.
+  checkFinal(now) {
+    const m = this.match;
+    if (m.phase !== "final") return;
+    if (this.endAt == null) {
+      this.endAt = now + 3800;
+      if (m.winner >= 0) { this.renderer.celebrate(m.winner, 0); this.audio.cheer(1); }
+    } else if (now >= this.endAt) {
+      // a playoff win: let the Gatorade shower finish first (but not forever)
+      const g = m.gatorade;
+      if (!g || g.t >= 3 || now >= this.endAt + 9000) this.finishGame();
+    }
+  }
+
+  // ---------------------------------------------------------------- online multiplayer
+  // A choice from this player's prompts (coin toss, extra point, halftime).
+  // An online guest sends it to the host, whose game decides.
+  cmd(name, ...args) {
+    const m = this.match;
+    if (!m) return;
+    if (this.online?.guest) {
+      this.room?.send({ t: "cmd", n: name, a: args });
+      // keep this.prompt so the prompt doesn't open again before the host's answer arrives
+      this.hud.closeOverlay();
+      return;
+    }
+    m[name](...args);
+  }
+
+  // Lobby buttons. Each resolves once this player is in a room (or failed).
+  async goOnline(how, code) {
+    try {
+      const room = how === "find" ? await quickMatch() : how === "create" ? await createPrivate() : await joinCode(code);
+      if (!room) return "none";
+      this.enterRoom(room);
+      return "ok";
+    } catch (err) {
+      console.error("Online matchmaking failed.", err);
+      return "error";
+    }
+  }
+
+  enterRoom(room) {
+    this.leaveOnline();
+    this.room = room;
+    room.onMessage((msg) => this.onNetMessage(msg));
+    room.on((e) => this.onRoomEvent(e));
+    this.screens.show("onlineLobby");
+  }
+
+  onRoomEvent(e) {
+    const room = this.room;
+    if (!room) return;
+    if (e.type === "link" && this.online?.mirror) this.online.mirror.delay = DELAY[room.linkKind];
+    // In a game, a player missing from the room has usually just lost the connection for a
+    // moment and rejoins when it returns, so the game only ends after a grace period (see tick).
+    if (this.mode === "game" && this.online) {
+      if (e.type === "gone") { this.opponentLeft(`${this.online.oppName || "Your opponent"} left the game.`); return; }
+      if (e.type === "room" && room.data) {
+        if (!room.opponentUid && !this.online.missingSince) this.online.missingSince = performance.now();
+        else if (room.opponentUid && this.online.missingSince) { this.online.missingSince = 0; this.online.warned = false; toast(`${this.online.oppName || "Your opponent"} is back.`, "good"); }
+      }
+      return;
+    }
+    const gone = e.type === "gone" || (e.type === "room" && room.data && !room.opponentUid);
+    if (gone) {
+      if (e.type === "gone" || !room.isHost) {
+        // the host closed the room or left the lobby
+        this.room = null;
+        room.leave();
+        if (this.screens.cur === "onlineLobby") { this.screens.show("online"); toast("The other player left.", "info"); }
+        return;
+      }
+      if (room.isHost && room.data.status === "room") room.reopen();
+    }
+    if (this.screens.cur === "onlineLobby") this.screens.renderLobby?.();
+    // host: kick off once both players are ready with different teams
+    if (room.isHost && this.mode !== "game" && room.opponentUid && room.myReady && room.opponentReady
+      && room.myPick && room.opponentPick && !teamsClash(lookOfPick(room.myPick), lookOfPick(room.opponentPick)) && room.data.status === "room" && !this.starting) this.hostStartOnline();
+  }
+
+  hostStartOnline() {
+    const room = this.room;
+    // a club, or a custom team's look (custom teams get an average roster)
+    const home = teamFromPick(room.myPick, "CUS"), away = teamFromPick(room.opponentPick, "CU2");
+    if (!home || !away) return;
+    this.starting = true;
+    const r = Math.random();
+    const weather = r < 0.55 ? "clear" : r < 0.72 ? "cloudy" : r < 0.85 ? "rain" : r < 0.94 ? "snow" : "wind";
+    const time = ["day", "day", "dusk", "night"][Math.floor(Math.random() * 4)];
+    const seed = Math.floor(Math.random() * 1e9);
+    const qtrMin = room.qtrMin;
+    room.setStatus("play");
+    room.clearReady();
+    room.send({ t: "start", home, away, weather, time, seed, qtrMin });
+    this.starting = false;
+    this.startOnlineMatch({ home, away, weather, time, seed, qtrMin }, true);
+  }
+
+  startOnlineMatch(c, host) {
+    const room = this.room;
+    const team = host ? 0 : 1;
+    this.startMatch({
+      mode: "online", home: c.home, away: c.away, user: team, difficulty: 1, qtrMin: c.qtrMin, weather: c.weather, time: c.time,
+      playoff: true, seed: c.seed, online: { host, guest: !host, team, opp: 1 - team, oppName: room.opponentName },
+    });
+  }
+
+  onNetMessage(msg) {
+    const o = this.online;
+    switch (msg.t) {
+      case "start":
+        if (!this.room?.isHost && this.mode !== "game") this.startOnlineMatch({ ...msg, home: cleanOnlineTeam(msg.home, "HOM"), away: cleanOnlineTeam(msg.away, "AWY") }, false);
+        break;
+      case "s":
+        if (o?.guest) o.mirror.push(msg, performance.now());
+        break;
+      case "st":
+        if (o?.guest) o.mirror.applyStats(msg);
+        break;
+      case "in":
+        if (o?.host) {
+          o.remote = unpackInput(msg);
+          o.remoteAt = performance.now();
+          for (const a of o.remote.pressed) o.remotePresses.add(a);
+          if (o.remote.mouse?.clicked) o.remoteClick = true;
+        }
+        break;
+      case "cmd":
+        if (o?.host && GUEST_CMDS.has(msg.n)) this.guestCommand(msg.n, Array.isArray(msg.a) ? msg.a : []);
+        break;
+      case "pg":
+        // host's lag check: answer at once
+        if (o?.guest) this.room?.send({ t: "po", c: msg.c });
+        break;
+      case "po":
+        if (o?.host && typeof msg.c === "number") {
+          const rtt = Math.min(1500, Math.max(0, performance.now() - msg.c));
+          o.rtt = o.rtt == null ? rtt : o.rtt * 0.8 + rtt * 0.2;
+        }
+        break;
+      case "bye":
+        if (this.mode === "game" && o) this.opponentLeft(`${o.oppName || "Your opponent"} left the game.`);
+        break;
+      default: break;
+    }
+  }
+
+  // Host: a choice the guest made, checked here since the host's game decides.
+  guestCommand(name, a) {
+    const m = this.match, g = this.online.opp;
+    if (!m || this.mode !== "game") return;
+    if (name === "submitPlay") {
+      if (m.phase === "playcall") m.submitPlay(String(a[0]), a[1] === -1 ? -1 : 1, ["normal", "hurry", "chew"].includes(a[2]) ? a[2] : "normal", g);
+    } else if (name === "callTimeout") m.callTimeout(g);
+    else if (name === "coinToss") { if (m.phase === "cointoss" && g === 1) m.coinToss(a[0] === "tails" ? "tails" : "heads"); }
+    else if (name === "coinChoice") { if (m.phase === "coinchoice" && m.coinWinner === g) m.coinChoice(a[0] === "kick" ? "kick" : "receive"); }
+    else if (name === "choosePAT") { if (m.phase === "pat" && m.patTeam === g) m.choosePAT(a[0] === "two" ? "two" : "kick"); }
+    else if (name === "continueHalftime") { if (m.phase === "halftime") m.continueHalftime(); }
+  }
+
+  // Host: the guest's controls for one sim step. Key presses and clicks are used once.
+  takeRemoteInput(first) {
+    const o = this.online;
+    if (!o.remote || performance.now() - o.remoteAt > 3000) return EMPTY_INPUT;
+    const r = o.remote;
+    if (!first) return { ...r, pressed: new Set(), mouse: r.mouse ? { ...r.mouse, clicked: false } : null };
+    const pressed = new Set(o.remotePresses);
+    const clicked = o.remoteClick;
+    o.remotePresses.clear();
+    o.remoteClick = false;
+    return { ...r, pressed, mouse: r.mouse ? { ...r.mouse, clicked } : clicked ? { held: false, clicked: true, pick: -1, x: null, z: null } : null };
+  }
+
+  // Lag balancing (host). The guest sees the game late (the trip here and the smoothing
+  // buffer, DELAY) and its controls take the trip back, so the guest reacts about
+  // round trip + DELAY behind. The host's own controls are held back by that much, so
+  // neither player reacts faster than the other. Key presses held back still all count.
+  lagBalance() {
+    const o = this.online;
+    if (!o?.host || o.rtt == null || !this.room) return 0;
+    return Math.min(0.4, (o.rtt / 1000) + DELAY[this.room.linkKind]);
+  }
+
+  balancedInput(inp, now) {
+    const o = this.online;
+    const lag = this.lagBalance() * 1000;
+    o.lagQ.push({ at: now, inp });
+    let out = null;
+    const pressed = new Set();
+    let clicked = false;
+    while (o.lagQ.length && o.lagQ[0].at <= now - lag) {
+      out = o.lagQ.shift().inp;
+      for (const a of out.pressed) pressed.add(a);
+      if (out.mouse?.clicked) clicked = true;
+    }
+    if (o.lagQ.length > 600) o.lagQ.splice(0, o.lagQ.length - 600);
+    if (!out) {
+      // nothing old enough yet: keep doing what the last one said, without its presses
+      const last = o.lagLast || EMPTY_INPUT;
+      return { ...last, pressed: new Set(), mouse: last.mouse ? { ...last.mouse, clicked: false } : null };
+    }
+    o.lagLast = out;
+    return { ...out, pressed, mouse: out.mouse ? { ...out.mouse, clicked } : clicked ? { held: false, clicked: true, pick: -1, x: 0, z: 0 } : null };
+  }
+
+  // Host: send the game to the guest, more often while a play is on.
+  hostSend(events, now) {
+    const o = this.online, m = this.match, room = this.room;
+    if (!room) return;
+    o.pendingEv.push(...events);
+    const busy = m.phase === "live" || m.phase === "presnap" || m.phase === "whistle" || m.phase === "final";
+    const every = busy ? SEND_LIVE[room.linkKind] : SEND_IDLE;
+    if (now - o.sendAt < every && !(o.pendingEv.length && now - o.sendAt > SEND_LIVE.relay)) return;
+    o.sendAt = now;
+    if (now - o.pingAt > 2000) { o.pingAt = now; room.send({ t: "pg", c: now }); }
+    // stats first, so a final score arrives with its box score
+    if (now - o.statsAt > 1000 || m.phase === "final") {
+      o.statsAt = now;
+      const st = packStats(m);
+      const key = JSON.stringify(st);
+      if (key !== o.statsKey) { o.statsKey = key; room.send(st); }
+    }
+    room.send(packState(m, o.opp, o.pendingEv));
+    o.pendingEv = [];
+  }
+
+  // Guest: show the host's game, send this player's controls, handle prompts.
+  guestTick(now, inp, basis) {
+    const o = this.online, m = this.match, room = this.room;
+    const events = o.mirror.step(now);
+    const blocked = this.hud.pc || this.hud.modal || this.paused;
+    const live = blocked ? { ...EMPTY_INPUT, screenRight: basis.right } : inp;
+    if (!blocked) for (const a of live.pressed) o.presses.add(a);
+    if (this.pendingSwitch && m.phase === "live") { o.presses.add("switch"); this.pendingSwitch = false; }
+    if (!blocked && live.mouse?.clicked) o.click = true;
+    if (room && now - o.sentAt >= SEND_LIVE[room.linkKind]) {
+      const msg = packInput(live, o.presses, o.click, this.settings.autoSwitch);
+      const key = JSON.stringify(msg);
+      if (key !== o.sentKey || o.presses.size || o.click || now - o.sentAt > 1000) {
+        room.send(msg);
+        o.sentKey = key;
+        o.sentAt = now;
+        o.presses.clear();
+        o.click = false;
+      }
+    }
+    this.handleEvents(events);
+    this.managePrompts();
+    this.checkFinal(now);
+  }
+
+  // The opponent left or the connection dropped during a game.
+  opponentLeft(text) {
+    if (!this.online || this.mode !== "game") return;
+    this.leaveOnline();
+    this.paused = true;
+    this.hud.showModal("GAME OVER", text, [{ label: "Main menu", fn: () => { this.paused = false; this.quitGame(); } }]);
+    this.prompt = "pause";
+  }
+
+  // After an online game: back to the room, where both players can ready up again.
+  endOnlineGame() {
+    this.online = null;
+    const room = this.room;
+    if (room?.isHost) room.setStatus("room");
+  }
+
+  backToLobby() {
+    if (!this.room) { this.screens.show("online"); return; }
+    this.startAttract();
+    this.screens.show("onlineLobby");
+  }
+
+  // Online: end the game only after the opponent has been gone a while (30 seconds).
+  watchConnection(now) {
+    const o = this.online, room = this.room;
+    const quiet = now - room.lastHeard;
+    const missing = o.missingSince ? now - o.missingSince : 0;
+    if (quiet > 30000 || missing > 30000) { this.opponentLeft(`Lost the connection to ${o.oppName || "your opponent"}.`); return; }
+    if ((quiet > 4000 || missing > 2000) && !o.warned) { o.warned = true; toast(`Waiting for ${o.oppName || "your opponent"} to reconnect...`, "info", 4000); }
+    else if (quiet < 1500 && !o.missingSince && o.warned) o.warned = false;
+  }
+
+  // Host, tab in the background: the game loop stops, so keep the game going from a timer
+  // (about once a second there) and keep sending it to the guest.
+  hostBackground() {
+    const m = this.match, o = this.online;
+    if (!o?.host || this.mode !== "game" || !document.hidden || !m) return;
+    const now = performance.now();
+    this.acc += Math.min((now - this.last) / 1000, 1.5);
+    this.last = now;
+    let steps = 0;
+    while (this.acc >= STEP && steps < 90) {
+      m.update(STEP, EMPTY_INPUT, this.takeRemoteInput(steps === 0));
+      this.acc -= STEP;
+      steps++;
+    }
+    if (steps >= 90) this.acc = 0;
+    const events = m.drainEvents();
+    this.hostSend(events, now);
+    this.watchConnection(now);
+  }
+
+  leaveOnline() {
+    const room = this.room;
+    this.room = null;
+    this.online = null;
+    this.starting = false;
+    room?.leave();
+  }
+
   // ---------------------------------------------------------------- main loop
   tick(now) {
     requestAnimationFrame(this.tick);
@@ -491,6 +965,10 @@ class App {
     const P = m?.play;
     const passMode = this.mode === "game" && P && m.phase === "live" && P.passer && P.passer.team === m.userTeam && P.passer.hasBall && !P.thrown && !P.crossedLOS;
     const inp = this.input.poll({ basis, passMode });
+    if (inp.mouse) {
+      const g = this.renderer.groundPoint(inp.mouse.sx, inp.mouse.sy);
+      inp.mouse = g ? { x: g.x, z: g.z, held: inp.mouse.held, clicked: inp.mouse.clicked, pick: this.pickPlayer(inp.mouse.sx, inp.mouse.sy) } : null;
+    }
     // gamepad: navigate menus and overlays
     if (this.input.usingPad && inp.pressed.size) {
       const overlayOpen = this.mode !== "game" || this.paused || this.hud.pc || this.hud.modal;
@@ -504,9 +982,10 @@ class App {
     }
     if (this.mode === "game" && m) {
       if (this.replay) this.stepReplay(dt);
-      else if (!this.paused) {
-        // overlays own the keyboard while open
-        const blocked = this.hud.pc || this.hud.modal;
+      else if (this.online?.guest) this.guestTick(now, inp, basis);
+      else if (!this.paused || this.online) {
+        // overlays own the keyboard while open (online, the game goes on behind the pause menu)
+        const blocked = this.hud.pc || this.hud.modal || this.paused;
         const live = blocked ? { ...EMPTY_INPUT, screenRight: basis.right } : inp;
         // Key presses wait for the next sim step. On screens faster than 60 Hz
         // some frames run no step, and a press made then used to be lost.
@@ -515,37 +994,45 @@ class App {
         if (this.pendingSwitch && m.phase === "live") { this.heldPresses.add("switch"); this.pendingSwitch = false; }
         this.acc += dt;
         let steps = 0;
-        const quiet = { ...live, pressed: new Set() };
+        m.autoSwitch = !!this.settings.autoSwitch;
+        if (live.mouse?.clicked) this.heldClick = true;
+        const quiet = { ...live, pressed: new Set(), mouse: live.mouse ? { ...live.mouse, clicked: false } : null };
         while (this.acc >= STEP && steps < 8) {
           let stepInput = quiet;
-          if (steps === 0) { stepInput = { ...live, pressed: new Set(this.heldPresses) }; this.heldPresses.clear(); }
-          m.update(STEP, stepInput);
+          if (steps === 0) {
+            stepInput = { ...live, pressed: new Set(this.heldPresses), mouse: live.mouse ? { ...live.mouse, clicked: !!this.heldClick } : this.heldClick ? { held: false, clicked: true, pick: -1, x: 0, z: 0 } : null };
+            this.heldPresses.clear(); this.heldClick = false;
+          }
+          if (this.online) stepInput = this.balancedInput(stepInput, now);
+          m.update(STEP, stepInput, this.online ? this.takeRemoteInput(steps === 0) : undefined);
           this.acc -= STEP;
           steps++;
           // one replay frame per sim step so playback speed doesn't depend on frame rate
           if (m.phase === "live" || (m.phase === "whistle" && m.phaseT < 1.2)) this.recordReplayFrame();
         }
         if (steps >= 8) this.acc = 0;
-        this.handleEvents(m.drainEvents());
+        const events = m.drainEvents();
+        if (this.online) this.hostSend(events, now);
+        this.handleEvents(events);
+        if (this.tutorial) { this.tutorial.onEvents(events); this.tutorial.update(dt, blocked ? null : inp); }
+        this.saveLive(false);
         this.managePrompts();
-        if (m.phase === "final") {
-          if (this.endAt == null) {
-            this.endAt = now + 3800;
-            if (m.winner >= 0) { this.renderer.celebrate(m.winner, 0); this.audio.cheer(1); }
-          } else if (now >= this.endAt) this.finishGame();
-        }
+        this.checkFinal(now);
       }
     } else if (m) {
       // attract mode / postgame backdrop
-      if (this.mode === "menu") {
+      if (this.mode === "menu" || (this.mode === "post" && m.phase === "final")) {
+        // the postgame screen keeps the celebration going behind it
         this.acc += dt;
         let steps = 0;
         while (this.acc >= STEP && steps < 6) { m.update(STEP, EMPTY_INPUT); this.acc -= STEP; steps++; }
         if (steps >= 6) this.acc = 0;
         this.handleEvents(m.drainEvents());
-        if (m.final && m.phaseT > 4) this.startAttract();
+        if (this.mode === "menu" && m.final && m.phaseT > 4) this.startAttract();
       }
     }
+    if (this.tutorial) this.tutorial.setVisible(!this.paused && !this.replay);
+    if (this.online && this.mode === "game" && this.room) this.watchConnection(now);
     const view = {
       match: this.match,
       user: this.mode === "game" ? this.match.userTeam : -1,
@@ -585,9 +1072,22 @@ setCloudErrorHandler((why) => toast(
     : why === "too-big" ? "Your season is too big to save." : "Couldn't save your progress. Check your connection.", "bad"));
 await loadCloudSave();
 setStorage(cloudStore);
+setBeforeHide(() => window.carzzyFootball?.saveLive());
 
 try {
   window.carzzyFootball = new App();
+  // invite link: /football/?join=CODE joins that private online game
+  const join = cleanCode(new URLSearchParams(location.search).get("join"));
+  if (join.length === 5) {
+    history.replaceState(null, "", location.pathname);
+    const app = window.carzzyFootball;
+    app.screens.show("online");
+    toast(`Joining game ${join}...`);
+    app.goOnline("join", join).then((res) => {
+      if (res === "none") toast("That game is no longer open. Ask your friend for a new code.", "bad", 4500);
+      else if (res === "error") toast("Couldn't join the game. Check your connection and try again.", "bad", 4500);
+    });
+  }
   if (!isSignedIn()) toast("Sign in to save your progress and seasons.", "info");
 } catch (err) {
   console.error("Football could not start.", err);

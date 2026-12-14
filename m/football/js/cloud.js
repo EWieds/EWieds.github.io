@@ -1,5 +1,6 @@
 // Saves the coach profile and the CFL season in Firestore under the signed-in
-// player's uid (footballSaves/{uid}), not in the browser. Signed-out players
+// player's uid (footballSaves/{uid}), not in the browser, along with the
+// season game in progress (saved as it's played, mid-play included, so it can be continued but not replayed). Signed-out players
 // can still play, but nothing is kept once they leave the page.
 //
 // progress.js reads and writes through a synchronous store, so this loads the
@@ -10,13 +11,14 @@ import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/
 import { getFirestore, doc, getDoc, setDoc, deleteField, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
 const COLLECTION = "footballSaves";
-const FIELDS = { "carzzyFootball.profile.v1": "profile", "carzzyFootball.season.v1": "season" };
+const FIELDS = { "carzzyFootball.profile.v1": "profile", "carzzyFootball.season.v1": "season", "carzzyFootball.live.v1": "live" };
 const MAX_SIZE = 900000; // matches firestore.rules
 const WRITE_DELAY = 1500;
 
 const mem = new Map();
 let db = null;
 let uid = null;
+let authUser = null;
 let pending = new Set();
 let timer = null;
 let onError = () => {};
@@ -52,6 +54,8 @@ export const cloudStore = {
 
 export function setCloudErrorHandler(fn) { onError = fn; }
 export function isSignedIn() { return !!uid; }
+// The signed-in Firebase user (for uploads), or null.
+export function signedInUser() { return uid ? authUser : null; }
 
 // Resolves once the player's save (if any) is loaded.
 export function loadCloudSave() {
@@ -65,6 +69,7 @@ export function loadCloudSave() {
       db = getFirestore(app);
       onAuthStateChanged(auth, async (user) => {
         const id = user && !user.isAnonymous ? user.uid : null;
+        if (id) authUser = user;
         if (!first) {
           // Signed in or out while playing: start again with that player's save.
           if (id !== user0) { flush(); location.reload(); }
@@ -93,5 +98,13 @@ export function loadCloudSave() {
   });
 }
 
-addEventListener("pagehide", flush);
-addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flush(); });
+// The game can save its latest state (a season game in progress, mid-play
+// included) just before the page is hidden or closed.
+let beforeHide = () => {};
+export function setBeforeHide(fn) { beforeHide = fn; }
+function hideFlush() {
+  try { beforeHide(); } catch (err) { console.error(err); }
+  flush();
+}
+addEventListener("pagehide", hideFlush);
+addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") hideFlush(); });

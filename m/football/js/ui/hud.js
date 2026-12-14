@@ -123,10 +123,10 @@ export class Hud {
         lines.push(ph === "aim" ? `${K("A")}${K("D")} aim · hold ${K("SPACE")} for power, let go to kick` : m.kickMeter.tap ? `${K("SPACE")} kick now` : `Let go of ${K("SPACE")} to kick`);
         if (P.kind === "kickoff") lines.push(`${K("O")} onside kick ${P.onside ? "<b class='gold'>ON</b>" : "off"}`);
       } else if (P.off === u && P.kind === "scrimmage") {
-        lines.push(`${K("SPACE")} snap ball${P.offPlay?.type === "pass" ? ` · ${K("1")}-${K("5")} then ${K("W")}${K("S")}${K("A")}${K("D")}/${K("B")} hot route` : ""}`);
+        lines.push(`${K("SPACE")} or click the field to snap${P.offPlay?.type === "pass" ? ` · ${K("1")}-${K("5")} then ${K("W")}${K("S")}${K("A")}${K("D")}/${K("B")} hot route` : ""}`);
         lines.push(`${K("T")} timeout · ${K("V")} camera · ${K("ESC")} pause`);
       } else if (P.def === u && P.kind === "scrimmage") {
-        lines.push(`${K("TAB")}/${K("C")} switch defender · ${K("WASD")} reposition`);
+        lines.push(`${K("TAB")} or click a player to switch · ${K("WASD")} or hold the mouse to move him`);
         lines.push(`Don't cross the line before the snap!`);
       } else if (P.def === u) lines.push("Get ready to return the kick…");
     } else if (m.phase === "live") {
@@ -135,10 +135,10 @@ export class Hud {
       if (c && c.team === u) {
         if (P.off === u && c === P.passer && c.hasBall && !P.thrown && P.kind === "scrimmage" && !P.crossedLOS) {
           lines.push(`${K("SPACE")} throw to the open man (pulsing number) · ${K("1")}-${K("5")} pick a receiver (tap = bullet, hold = lob) · ${K("X")} throw away`);
-          lines.push(`${K("WASD")} move in pocket · cross the line to run`);
+          lines.push(`Mouse: click a receiver to throw (quick click = bullet, hold = lob) · ${K("WASD")} or hold the mouse to move · cross the line to run`);
         } else if (c.hasBall) {
           lines.push(`${K("SHIFT")} sprint · ${K("Q")}/${K("E")} juke · ${K("R")} spin · ${K("F")} stiff-arm`);
-          lines.push(`${K("SPACE")} dive · ${K("X")} slide / give up${P.kind === "punt" || P.kind === "kickoff" ? "" : ""}`);
+          lines.push(`Hold the mouse to run at the pointer · ${K("SPACE")} or right-click dive · ${K("X")} slide / give up`);
         } else if (B.st === "air" && B.pass?.kind === "pass" && B.pass.target === c) {
           lines.push(`<b class='gold'>Ball's coming to you!</b> He runs to it on his own · ${K("SPACE")} jump for it`);
         } else if (B.st === "air" && B.pass?.kind === "pass") {
@@ -146,7 +146,8 @@ export class Hud {
         } else if ((P.kind === "punt" || P.kind === "kickoff") && B.st === "air" && P.def === u) {
           lines.push(`Your returner moves under the ball on his own${P.kind === "punt" ? ` · ${K("X")} fair catch` : ""}`);
         } else if (B.holder && B.holder.team !== u) {
-          lines.push(`${K("SHIFT")} sprint · ${K("SPACE")} dive tackle · ${K("F")} hit stick · ${K("TAB")} switch`);
+          lines.push(`Your defender plays on his own until you move him · ${K("SPACE")} tackle (switches player if you're far away)`);
+          lines.push(`${K("WASD")} or hold the mouse to run at the pointer · click a player to switch · ${K("SHIFT")} sprint`);
         } else {
           lines.push(`${K("SHIFT")} sprint · ${K("TAB")} switch player`);
         }
@@ -275,7 +276,7 @@ export class Hud {
     const isPAT = !!m.patPending;
     const s = m.situation(m.poss);
     let suggestion = null;
-    try { suggestion = kind === "offense" ? m.suggestPlay() : m.cpuCallDefense(u).id; } catch { suggestion = null; }
+    try { suggestion = kind === "offense" ? m.suggestPlay() : m.suggestDefense(u); } catch { suggestion = null; }
     const groups = kind === "offense" ? OFF_GROUPS : DEF_GROUPS;
     let group = kind === "offense" ? state.offGroup : state.defGroup;
     if (kind === "offense") {
@@ -397,6 +398,8 @@ export { ROUTE_LABELS };
 const PAD_KEYS = { SPACE: "A", X: "X", SHIFT: "RT", TAB: "RB", C: "LB", R: "B", F: "Y", T: "Back", ESC: "Start", WASD: "L-stick" };
 function padLabels(line) {
   return line
+    .replace(/m/ or click the field/g, "").replace(/m/Mouse: click a receiver to throw \(quick click = bullet, hold = lob\) · /g, "").replace(/m/Hold the mouse to run at the pointer · /g, "").replace(/m/ or right-click/g, "")
+    .replace(/m/ or click a player to switch/g, " to switch").replace(/m/ or hold the mouse to (move him|run at the pointer)/g, " to $1").replace(/m/ · click a player to switch/g, "")
     // on a gamepad the face buttons pick receivers, so there's no "throw to the open man" button
     .replace(/m/<kbd>SPACE<\/kbd> throw to the open man \(pulsing number\) · /g, "")
     .replace(/m/<kbd>1<\/kbd>-<kbd>5<\/kbd> (throw|pick a receiver)/g, "<kbd>A</kbd><kbd>B</kbd><kbd>X</kbd><kbd>Y</kbd><kbd>RB</kbd> $1")
