@@ -143,6 +143,8 @@ export class PlayerModel {
       this.legs.push({ hp, kn });
     }
     this.phase = Math.random() * 6;
+    this.celeKind = Math.floor(Math.random() * 5);
+    this.celeOff = Math.random() * 3;
     this.num = -1;
     this.skin = -1;
     this.spinA = 0;
@@ -181,24 +183,38 @@ export class PlayerModel {
     this.lastX = b.x; this.lastZ = b.z;
     if (dt > 0) this.moveSp = (this.moveSp ?? moved) + (Math.min(moved, 12) - (this.moveSp ?? moved)) * Math.min(1, dt * 12);
     const sp = Math.min(Math.hypot(b.vx, b.vz), this.moveSp ?? 0);
-    const run = Math.min(1, sp / 8.5);
+    // gait blend: walk reaches full stride by 2.5 yd/s, then it turns into a run
+    const walk = Math.min(1, sp / 2.5);
+    const run = Math.max(0, Math.min(1, (sp - 2.5) / 6.5));
     if (b.state !== this.lastState) { this.lastState = b.state; this.stateT = 0; }
     this.stateT += dt;
-    this.phase += sp * dt * 2.35;
+    // steps per second rise with speed, while each stride also gets longer (about 1.7 steps/s walking, 5 sprinting)
+    this.phase += (3.6 + sp * 1.25) * Math.min(1, sp / 0.4) * dt;
     const ph = this.phase;
     const s = Math.sin(ph), c = Math.cos(ph);
     const [la, ra] = this.arms;
     const [ll, rl] = this.legs;
-    // defaults: running cycle
-    let bodyY = 0.98 - run * 0.06 + Math.abs(c) * 0.05 * run;
-    let pitch = run * 0.28, roll = 0, yawExtra = 0;
-    let lLeg = s * 0.85 * run, rLeg = -s * 0.85 * run;
-    let lKnee = 0.15 + Math.max(0, -s) * 1.2 * run, rKnee = 0.15 + Math.max(0, s) * 1.2 * run;
-    let lSh = -s * 0.9 * run, rSh = s * 0.9 * run, lShZ = 0.12, rShZ = -0.12;
-    let lEl = -0.5 - run * 0.7, rEl = -0.5 - run * 0.7;
+    // defaults: walk/run cycle. Hip: negative = thigh forward. A leg swings forward while its hip angle falls.
+    const hipAmp = walk * 0.5 + run * 0.42;
+    const swing = walk * 0.6 + run * 1.05; // knee lift as the leg swings through
+    const kick = run * 0.55;               // heel kick behind a sprinter
+    let bodyY = 0.98 - run * 0.07 + Math.abs(c) * (walk * 0.025 + run * 0.045);
+    let pitch = walk * 0.06 + run * 0.3, roll = 0, yawExtra = 0;
+    let lLeg = s * hipAmp, rLeg = -s * hipAmp;
+    let lKnee = 0.1 + Math.max(0, -c) * swing + Math.max(0, s) * kick;
+    let rKnee = 0.1 + Math.max(0, c) * swing + Math.max(0, -s) * kick;
+    // arms swing against the legs, carried a little forward and bent to 90 degrees when running
+    const armAmp = walk * 0.35 + run * 0.75;
+    let lSh = -s * armAmp - run * 0.2, rSh = s * armAmp - run * 0.2;
+    let lShZ = 0.1 + run * 0.06, rShZ = -0.1 - run * 0.06;
+    let lEl = -(0.2 + walk * 0.15 + run * 1.15) - Math.max(0, s) * run * 0.35;
+    let rEl = -(0.2 + walk * 0.15 + run * 1.15) - Math.max(0, -s) * run * 0.35;
+    // shoulders turn with the arm swing
+    let twist = -s * (walk * 0.08 + run * 0.14);
+    let headPitch = 0;
     let rootY = 0, rootPitch = 0, rootRoll = 0;
-    const idle = run < 0.05;
-    if (idle) { lLeg = 0.05; rLeg = -0.05; lKnee = rKnee = 0.12; lSh = rSh = 0.05; lEl = rEl = -0.35; pitch = 0.05; }
+    const idle = sp < 0.15;
+    if (idle) { lLeg = 0.05; rLeg = -0.05; lKnee = rKnee = 0.12; lSh = rSh = 0.05; lEl = rEl = -0.35; pitch = 0.05; twist = 0; }
     const st = b.state;
     const lineman = b.pos === "OL" || b.pos === "DL";
     if (st === "stance") {
@@ -226,9 +242,22 @@ export class PlayerModel {
     } else if (st === "dive") {
       rootPitch = Math.min(1.35, this.stateT * 5); rootY = 0.18; lSh = rSh = -2.8; lEl = rEl = -0.1; lLeg = rLeg = 0.2; lKnee = rKnee = 0.2;
     } else if (st === "down") {
-      const t = Math.min(1, this.stateT * 4);
-      rootPitch = (b.idx % 2 ? 1.5 : -1.45) * t; rootY = 0.22 * t; lSh = -0.6; rSh = 0.3; lEl = rEl = -0.4;
-      lLeg = 0.1; rLeg = -0.2; lKnee = 0.4; rKnee = 0.2; pitch = 0;
+      // go down the way the hit sends him: a quick stumble, then the ground
+      const back = (b.fall ?? 1) < 0;
+      const t0 = Math.min(1, this.stateT * 2.6);
+      const t = t0 * t0 * (3 - 2 * t0);
+      rootPitch = (back ? -1.45 : 1.5) * t; rootY = 0.22 * t;
+      pitch = 0; twist = 0;
+      if (back) {
+        // on his back: knees up, arms out to the sides
+        lSh = rSh = -0.9; lEl = rEl = -0.6; lShZ = 0.7; rShZ = -0.7;
+        lLeg = -0.6 * t; rLeg = -0.25 * t; lKnee = 1.1 * t; rKnee = 0.5 * t;
+      } else {
+        // face down: arms reaching out ahead, one leg trailing bent
+        lSh = rSh = -2.5 * t - 0.4 * (1 - t); lEl = rEl = -0.3; lShZ = 0.25; rShZ = -0.25;
+        lLeg = 0.1; rLeg = -0.15; lKnee = 0.25 + 0.5 * t; rKnee = 0.2;
+      }
+      if (carrier) { rSh = back ? -1.0 : -2.2; rEl = -1.8; rShZ = -0.05; }
     } else if (st === "jump") {
       const t = Math.min(1, this.stateT / 0.55);
       rootY = Math.sin(t * Math.PI) * 0.65; lSh = rSh = -2.9; lEl = rEl = -0.15; lLeg = -0.3; rLeg = 0.1; lKnee = rKnee = 0.6; pitch = 0;
@@ -241,7 +270,51 @@ export class PlayerModel {
     } else if (st === "stumble") {
       pitch = 0.6 + Math.sin(this.stateT * 12) * 0.1 * Math.min(1, (this.moveSp ?? 0) / 1.5); lSh = -1.8; rSh = 0.8; bodyY = 0.85;
     } else if (st === "celebrate") {
-      rootY = Math.abs(Math.sin(this.stateT * 6)) * 0.35; lSh = rSh = -2.9 + Math.sin(this.stateT * 12) * 0.2; lEl = rEl = -0.2; pitch = -0.1;
+      // each player has his own celebration and his own timing, and switches to another every few seconds
+      const T = this.stateT + this.celeOff;
+      const kind = (this.celeKind + Math.floor(T / 3.2)) % 5;
+      twist = 0; headPitch = 0;
+      lLeg = 0.05; rLeg = -0.05; lKnee = rKnee = 0.15; lShZ = 0.15; rShZ = -0.15; pitch = 0;
+      if (kind === 0) {
+        // jumping with both arms up: crouch, spring up, land soft
+        const t = (T * 1.15) % 1;
+        const air = t > 0.3 && t < 0.75 ? Math.sin((t - 0.3) / 0.45 * Math.PI) : 0;
+        const crouch = t <= 0.3 ? Math.sin(t / 0.3 * Math.PI) : t >= 0.75 ? Math.sin((t - 0.75) / 0.25 * Math.PI) * 0.7 : 0;
+        rootY = air * 0.42;
+        bodyY = 0.98 - crouch * 0.16;
+        lLeg = rLeg = -crouch * 0.6 + air * 0.15; lKnee = rKnee = 0.15 + crouch * 1.1 + air * 0.35;
+        lSh = rSh = -2.75 + crouch * 0.9; lEl = rEl = -0.25 - crouch * 0.5; lShZ = 0.3; rShZ = -0.3;
+        pitch = crouch * 0.35 - air * 0.1; headPitch = -air * 0.25;
+      } else if (kind === 1) {
+        // fist pumps with one arm, little hops
+        const pump = Math.sin(T * 7);
+        const hop = Math.max(0, Math.sin(T * 7));
+        rootY = hop * 0.08;
+        lKnee = rKnee = 0.2 + (1 - hop) * 0.25; lLeg = rLeg = -(1 - hop) * 0.12; bodyY = 0.96 - (1 - hop) * 0.04;
+        rSh = -2.35 - pump * 0.45; rEl = -1.1 + pump * 0.85; rShZ = -0.2;
+        lSh = -0.6 - pump * 0.3; lEl = -1.5; pitch = 0.08; headPitch = -0.15;
+      } else if (kind === 2) {
+        // waving both arms overhead, swaying side to side
+        const sway = Math.sin(T * 3);
+        roll = sway * 0.12; yawExtra = sway * 0.15;
+        lSh = rSh = -2.8; lEl = rEl = -0.35;
+        lShZ = 0.35 + sway * 0.3; rShZ = -0.35 + sway * 0.3;
+        lLeg = sway * 0.12; rLeg = -sway * 0.12; headPitch = -0.2;
+      } else if (kind === 3) {
+        // pointing to the sky, head back, a slow bounce
+        const b2 = Math.sin(T * 3.2);
+        bodyY = 0.96 + b2 * 0.02; lKnee = rKnee = 0.2 - b2 * 0.08;
+        rSh = -3.0; rEl = -0.05; rShZ = -0.1;
+        lSh = -0.35; lEl = -0.4; lShZ = 0.2; headPitch = -0.45; pitch = -0.12;
+      } else {
+        // clapping and bouncing on the legs
+        const clap = Math.abs(Math.sin(T * 8));
+        const bounce = Math.abs(Math.sin(T * 4));
+        bodyY = 0.95 - bounce * 0.05; lKnee = rKnee = 0.25 + bounce * 0.35; lLeg = rLeg = -bounce * 0.18;
+        lSh = rSh = -1.45; lEl = rEl = -0.45;
+        lShZ = -0.05 - (1 - clap) * 0.3 + clap * 0.3; rShZ = 0.05 + (1 - clap) * 0.3 - clap * 0.3;
+        pitch = 0.12;
+      }
     } else if (st === "dump") {
       // holding the cooler up over the coach's head
       lSh = rSh = -2.85; lEl = rEl = -0.3; lShZ = 0.18; rShZ = -0.18; pitch = -0.12;
@@ -249,14 +322,16 @@ export class PlayerModel {
       // just got the Gatorade: hunched, arms up over the head
       pitch = 0.55; bodyY = 0.9; lSh = rSh = -2.5; lEl = rEl = -1.7; lShZ = 0.3; rShZ = -0.3;
     } else if (st === "dejected") {
-      // lost the game: head down, arms hanging, a slow walk off
-      pitch = 0.45; lSh = rSh = 0.05; lEl = rEl = -0.15; lShZ = 0.05; rShZ = -0.05;
+      // lost the game: head down, shoulders slumped, arms hanging loose with a small swing as he walks off
+      pitch = 0.28; headPitch = 0.4; lSh = -s * 0.2 * walk + 0.05; rSh = s * 0.2 * walk + 0.05; lEl = rEl = -0.18; lShZ = 0.05; rShZ = -0.05;
+      twist *= 0.5;
     } else if (st === "signal") {
       // an official's touchdown signal: both arms straight up
       lSh = rSh = -3.05; lEl = rEl = 0; lShZ = 0.06; rShZ = -0.06; pitch = 0;
     } else if (st === "kneel") {
       bodyY = 0.55; lLeg = -1.4; lKnee = 1.5; rLeg = 0.2; rKnee = 1.9; pitch = 0.1;
     }
+    if (!(st === "ok" || st === "juke" || st === "stiff" || st === "stumble" || st === "dejected") || b.anim === "block" || b.engaged) twist = 0;
     if (carrier && st !== "throw" && st !== "down" && st !== "dive") { rSh = -0.45; rEl = -1.9; rShZ = -0.05; }
     if (b.slot === "QB" && b.hasBall && st === "ok" && !carrier) { rSh = -0.9; rEl = -1.6; lSh = -0.8; lEl = -1.4; }
     // apply
@@ -266,6 +341,9 @@ export class PlayerModel {
     this.body.rotation.x = L(this.body.rotation.x, pitch * 0.55);
     this.chest.rotation.x = L(this.chest.rotation.x, pitch * 0.45);
     this.chest.rotation.z = L(this.chest.rotation.z, roll);
+    this.chest.rotation.y = L(this.chest.rotation.y, twist);
+    this.head.rotation.y = L(this.head.rotation.y, -twist * 0.8);
+    this.head.rotation.x = L(this.head.rotation.x, headPitch);
     la.sh.rotation.x = L(la.sh.rotation.x, lSh); ra.sh.rotation.x = L(ra.sh.rotation.x, rSh);
     la.sh.rotation.z = L(la.sh.rotation.z, lShZ); ra.sh.rotation.z = L(ra.sh.rotation.z, rShZ);
     la.el.rotation.x = L(la.el.rotation.x, lEl); ra.el.rotation.x = L(ra.el.rotation.x, rEl);

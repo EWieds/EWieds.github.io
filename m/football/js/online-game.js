@@ -8,8 +8,11 @@ import { OFF_PLAY_BY_ID, DEF_PLAY_BY_ID } from "./engine/playbook.js";
 
 const r2 = (v) => Math.round(v * 100) / 100;
 const r3 = (v) => Math.round(v * 1000) / 1000;
-// how far behind the host the guest shows the game (seconds): room for packets that arrive unevenly
-export const DELAY = { direct: 0.09, relay: 0.24 };
+const r1 = (v) => Math.round(v * 10) / 10;
+// how far behind the host the guest starts out showing the game (seconds): room for
+// packets that arrive unevenly. It then adapts to how evenly they really arrive.
+export const DELAY = { direct: 0.06, relay: 0.2 };
+const DELAY_MIN = 0.03, DELAY_MAX = 0.35;
 
 // ---------------------------------------------------------------- host: packing
 const bodyRef = (m, b) => (b && b.idx != null && m.bodies[b.idx] === b ? b.idx : -1);
@@ -26,12 +29,13 @@ function packEvent(m, e) {
   return o;
 }
 
-export function packState(m, guest, events) {
+// ack: the number of the guest's last controls this game has used (for its prediction)
+export function packState(m, guest, events, ack = 0) {
   const P = m.play;
   const B = m.ball;
   const bodies = m.bodies.map((b) => [
-    rosterIndex(m, b), b.slot, b.key, r2(b.x), r2(b.y), r2(b.z), r2(b.vx), r2(b.vz), r3(b.face), b.state, b.anim || "",
-    (b.hasBall ? 1 : 0) | (b.sprinting ? 2 : 0) | (b.engaged ? 4 : 0), b.jukeSide || 0, Math.round(b.rp ? m.energy.get(b.rp.id) ?? 100 : 100), r2(b.stT || 0),
+    rosterIndex(m, b), b.slot, b.key, r2(b.x), r2(b.y), r2(b.z), r1(b.vx), r1(b.vz), r2(b.face), b.state, b.anim || "",
+    (b.hasBall ? 1 : 0) | (b.sprinting ? 2 : 0) | (b.engaged ? 4 : 0), b.jukeSide || 0, Math.round(b.rp ? m.energy.get(b.rp.id) ?? 100 : 100), r1(b.stT || 0),
   ]);
   const pass = B.pass ? { kind: B.pass.kind, lateral: !!B.pass.lateral, tx: B.pass.tx, tz: B.pass.tz } : null;
   const ball = [B.st, r2(B.x), r2(B.y), r2(B.z), r2(B.vx), r2(B.vy), r2(B.vz), B.spin || 0, bodyRef(m, B.holder), B.lastTeam];
@@ -52,6 +56,7 @@ export function packState(m, guest, events) {
     sc: m.teams.map((t) => t.score), to: m.teams.map((t) => t.timeouts),
     calls: { off: m.calls.off ? 1 : 0, def: m.calls.def ? 1 : 0 },
     km: K ? { phase: K.phase, aim: K.aim, power: K.power, tap: !!K.tap, kind: K.kind } : null,
+    ack, cm: (() => { const c = m.sideField(guest, "controlled"); return c ? [r3(c.maxSpd), r3(c.accel), r3(c.burst ?? 1), c.r("agi")] : null; })(),
     ctl: bodyRef(m, m.sideField(guest, "controlled")), hrs: bodyRef(m, m.sideField(guest, "hotRouteSel")),
     gat: m.gatorade || null, wind: m.wind, b: bodies, ball, pass, play,
     ev: events.filter((e) => !(e.only != null && e.only !== guest) && !(e.side != null && e.side !== guest)).map((e) => packEvent(m, e)),
@@ -60,10 +65,75 @@ export function packState(m, guest, events) {
 
 // Team stats and the like change only now and then: sent when they do.
 export function packStats(m) {
-  return {
+  // A copy, not the live objects: the sender keeps it as the base for the next
+  // delta, and the game keeps changing the originals.
+  return JSON.parse(JSON.stringify({
     t: "st",
     teams: m.teams.map((t) => ({ stats: t.stats, qScores: t.qScores })),
     pstats: Object.fromEntries(m.pstats), flags: [...m.achievementFlags], maxDeficit: m.maxDeficit,
+  }));
+}
+
+// ---------------------------------------------------------------- deltas (the reliable path)
+// Packets on the reliable path arrive in order, so after a full one only what
+// changed is sent: the fields that differ and the bodies that moved. The
+// database fallback carries every packet this way, so this is most of what it
+// downloads. bT names the packet a delta builds on.
+const same = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
+
+export function diffState(base, st) {
+  const out = { t: "s", dlt: 1, bT: base.T };
+  for (const k of Object.keys(st)) {
+    if (k === "t" || k === "ev") continue;
+    if (k === "b") {
+      // each changed player: [index, field, value, field, value, ...]
+      const bd = [];
+      st.b.forEach((a, i) => {
+        const p = base.b[i];
+        if (same(a, p)) return;
+        const row = [i];
+        a.forEach((v, j) => { if (!p || v !== p[j]) row.push(j, v); });
+        bd.push(row);
+      });
+      if (bd.length) out.bd = bd;
+      if (st.b.length !== base.b.length) out.nb = st.b.length;
+    } else if (!same(st[k], base[k])) out[k] = st[k];
+  }
+  if (st.ev?.length) out.ev = st.ev;
+  return out;
+}
+
+export function mergeState(base, d) {
+  const full = { ...base, ev: d.ev || [] };
+  for (const [k, v] of Object.entries(d)) if (k !== "dlt" && k !== "bT" && k !== "bd" && k !== "nb" && k !== "ev") full[k] = v;
+  if (d.bd) {
+    full.b = base.b.slice(0, d.nb ?? base.b.length);
+    for (const row of d.bd) {
+      const a = (full.b[row[0]] || []).slice();
+      for (let j = 1; j < row.length; j += 2) a[row[j]] = row[j + 1];
+      full.b[row[0]] = a;
+    }
+  }
+  return full;
+}
+
+// Stats too: only the players whose numbers changed.
+export function diffStats(base, st) {
+  const out = { t: "st", dlt: 1 };
+  if (!same(base.teams, st.teams)) out.teams = st.teams;
+  if (!same(base.flags, st.flags)) out.flags = st.flags;
+  if (!same(base.maxDeficit, st.maxDeficit)) out.maxDeficit = st.maxDeficit;
+  const ps = {};
+  for (const [id, v] of Object.entries(st.pstats)) if (!same(v, base.pstats[id])) ps[id] = v;
+  if (Object.keys(ps).length) out.pstats = ps;
+  return out;
+}
+
+export function mergeStats(base, d) {
+  return {
+    t: "st", teams: d.teams || base.teams, flags: d.flags || base.flags,
+    maxDeficit: "maxDeficit" in d ? d.maxDeficit : base.maxDeficit,
+    pstats: { ...base.pstats, ...(d.pstats || {}) },
   };
 }
 
@@ -79,11 +149,11 @@ export function unpackInput(msg) {
 }
 
 // ---------------------------------------------------------------- guest: packing controls
-export function packInput(inp, presses, click, autoSwitch) {
+export function packInput(inp, presses, click, autoSwitch, n = 0) {
   const ms = inp.mouse && (inp.mouse.held || click) && inp.mouse.x != null
     ? [r2(inp.mouse.x), r2(inp.mouse.z), inp.mouse.held ? 1 : 0, click ? 1 : 0, inp.mouse.pick ?? -1] : click ? [null, null, 0, 1, -1] : 0;
   return {
-    t: "in", mx: r3(inp.mx), mz: r3(inp.mz), sp: inp.sprint ? 1 : 0, pr: [...presses], hd: [...inp.held],
+    t: "in", n, mx: r3(inp.mx), mz: r3(inp.mz), sp: inp.sprint ? 1 : 0, pr: [...presses], hd: [...inp.held],
     sr: inp.screenRight ? [r3(inp.screenRight.x), r3(inp.screenRight.z)] : null, ms, as: autoSwitch ? 1 : 0,
   };
 }
@@ -98,10 +168,25 @@ export class Mirror {
     this.offset = null;   // local time minus host time
     this.lateRun = 0;
     this.lastAt = 0;
+    this.lastT = -1;
+    this.latest = null;   // the newest packet received (prediction starts from it)
+    this.lateEv = [];     // events from a packet that arrived after a newer one
+    this.spacing = 1 / 30;
+    this.jitter = 0.01;
   }
 
   push(st, now) {
+    // Fast-path packets can arrive out of order: show only newer ones, but keep every event.
+    if (st.T <= this.lastT) { if (st.ev?.length) this.lateEv.push(...st.ev); return; }
+    if (this.lastT >= 0) this.spacing += (Math.min(0.5, st.T - this.lastT) - this.spacing) * 0.05;
+    this.lastT = st.T;
+    this.latest = st;
     const sample = now / 1000 - st.T;
+    if (this.offset != null) {
+      // how unevenly packets arrive, and so how much buffer it takes to smooth them
+      this.jitter += (Math.min(0.5, Math.abs(sample - this.offset)) - this.jitter) * 0.05;
+      this.delay = Math.min(DELAY_MAX, Math.max(DELAY_MIN, this.spacing * 1.25 + this.jitter * 2));
+    }
     if (this.offset == null || sample < this.offset) { this.offset = sample; this.lateRun = 0; }
     else if (sample > this.offset + 0.35) {
       // packets keep coming late (the host's tab was in the background): catch up
@@ -118,6 +203,7 @@ export class Mirror {
     const events = [];
     if (this.offset == null) return events;
     const t = now / 1000 - this.offset - this.delay;
+    for (const e of this.lateEv.splice(0)) events.push(this.unpackEvent(e));
     while (this.queue.length && this.queue[0].T <= t) {
       this.cur = this.queue.shift();
       this.apply(this.cur);
@@ -205,5 +291,81 @@ export class Mirror {
     m.pstats = new Map(Object.entries(msg.pstats || {}));
     m.achievementFlags = new Set(msg.flags || []);
     m.maxDeficit = msg.maxDeficit || [0, 0];
+  }
+}
+
+// ---------------------------------------------------------------- guest: prediction
+// The guest's own player moves the moment the guest steers, instead of a round
+// trip later. Starting from where the host last had him, the steering the host
+// hasn't used yet (newer than its ack) is played forward with the engine's
+// movement rules; each packet from the host corrects it. Only plain running is
+// predicted: blocks, tackles, dives and the like are always the host's.
+export class Predictor {
+  constructor() {
+    this.hist = [];   // { n, mx, mz, sp, dt } per frame
+    this.disp = null; // where he's shown
+  }
+
+  record(n, msg, dt) {
+    this.hist.push({ n, mx: msg.mx, mz: msg.mz, sp: !!msg.sp, dt });
+    if (this.hist.length > 240) this.hist.splice(0, this.hist.length - 240);
+  }
+
+  // After the mirror has placed everyone for this frame.
+  apply(m, mirror, dt) {
+    const L = mirror.latest, cur = mirror.cur;
+    const ack = L?.ack ?? 0;
+    while (this.hist.length && this.hist[0].n <= ack) this.hist.shift();
+    const i = L ? L.ctl : -1;
+    const a = i >= 0 ? L.b[i] : null;
+    const ok = a && L.cm && L.ph === "live" && cur && cur.ctl === i && a[9] === "ok" && !(a[11] & 4) && this.hist.some((h) => Math.hypot(h.mx, h.mz) > 0.12);
+    const b = i >= 0 ? m.bodies[i] : null;
+    if (!ok || !b) {
+      // not predicting: ease back onto the host's position, then let go
+      if (this.disp && b && this.disp.i === i) {
+        const k = 1 - Math.exp(-dt * 14);
+        this.disp.x += (b.x - this.disp.x) * k; this.disp.z += (b.z - this.disp.z) * k;
+        if (Math.hypot(b.x - this.disp.x, b.z - this.disp.z) < 0.05) this.disp = null;
+        else { b.x = this.disp.x; b.z = this.disp.z; }
+      } else this.disp = null;
+      return;
+    }
+    const [maxSpd, accel, , agi = 70] = L.cm;
+    let x = a[3], z = a[5], vx = a[6], vz = a[7];
+    const hasBall = !!(a[11] & 1);
+    for (const h of this.hist) {
+      const has = Math.hypot(h.mx, h.mz) > 0.12;
+      let dx, dz;
+      if (has) {
+        const top = maxSpd * (h.sp ? 1 : 0.86) * (hasBall ? 0.97 : 1);
+        dx = h.mx * top; dz = h.mz * top;
+      } else { dx = vx; dz = vz; }
+      // the engine's turning and top-speed rules (moveBodies)
+      let acc = accel;
+      const sp = Math.hypot(vx, vz), Ld = Math.hypot(dx, dz);
+      if (sp > 2 && Ld > 0.5 && (vx * dx + vz * dz) / (sp * Ld) < 0.3) acc *= 0.55 + agi * 0.0055;
+      if (sp > maxSpd * 0.75 && Ld > sp) acc *= 0.6;
+      let ax = dx - vx, az = dz - vz;
+      const need = Math.hypot(ax, az), maxDv = acc * h.dt;
+      if (need > maxDv) { ax *= maxDv / need; az *= maxDv / need; }
+      vx += ax; vz += az;
+      x += vx * h.dt; z += vz * h.dt;
+    }
+    x = Math.max(-31.7, Math.min(31.7, x));
+    z = Math.max(-64, Math.min(64, z));
+    if (!this.disp || this.disp.i !== i || Math.hypot(x - this.disp.x, z - this.disp.z) > 3) this.disp = { i, x, z };
+    else {
+      // small corrections blend in instead of jumping
+      const k = 1 - Math.exp(-dt * 18);
+      this.disp.x += (x - this.disp.x) * k; this.disp.z += (z - this.disp.z) * k;
+    }
+    b.x = this.disp.x; b.z = this.disp.z; b.vx = vx; b.vz = vz;
+    if (Math.hypot(vx, vz) > 0.6) {
+      let d = Math.atan2(vx, vz) - b.face;
+      while (d > Math.PI) d -= Math.PI * 2;
+      while (d < -Math.PI) d += Math.PI * 2;
+      b.face += d * Math.min(1, dt * 12);
+    }
+    b.sprinting = Math.hypot(vx, vz) > maxSpd * 0.9;
   }
 }

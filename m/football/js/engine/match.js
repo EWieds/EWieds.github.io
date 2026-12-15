@@ -272,14 +272,14 @@ export class Match {
   assignBody(b, rp, slot) {
     b.rp = rp; b.slot = slot; b.pos = rp.pos; b.num = rp.num;
     b.R = this.ratingsFor(rp, b.team);
-    b.maxSpd = (5.25 + b.R.spd * 0.046) * (this.weather === "snow" ? 0.95 : 1);
+    b.maxSpd = (5.45 + b.R.spd * 0.048) * (this.weather === "snow" ? 0.95 : 1);
     b.accel = (8.5 + b.R.acc * 0.11) * (this.weather === "snow" ? 0.85 : this.weather === "rain" ? 0.93 : 1);
     b.vx = 0; b.vz = 0; b.y = 0;
     b.state = "ok"; b.stT = 0; b.eng = null; b.engBy = []; b.beatT = 0; b.immuneT = 0; b.tackleCd = 0; b.moveCd = 0;
     b.hasBall = false; b.secureT = 0; b.key = 0; b.look = null; b.ctrl = false; b.burst = 1; b.distRun = 0; b.role = { type: "idle" };
     b.leftField = false; b.anim = ""; b.desX = 0; b.desZ = 0; b.sprinting = false;
     b.userDriven = false; b.autoRun = false; b.inputThisFrame = false; b.hitStick = false; b.tackleLog = []; b.shed = 0;
-    b.blockTarget = null; b.jukeSide = 0; b.downOn = null; b.stuckT = 0;
+    b.blockTarget = null; b.jukeSide = 0; b.downOn = null; b.stuckT = 0; b.fall = 1;
   }
 
   place(b, lat, depth) {
@@ -1230,8 +1230,10 @@ export class Match {
         b.stT -= dt;
         if (b.stT <= 0) { b.state = "ok"; b.y = 0; }
       }
-      b.vx *= Math.max(0, 1 - dt * 4); b.vz *= Math.max(0, 1 - dt * 4);
-      if (b.state !== "down") { b.x += b.vx * dt; b.z += b.vz * dt; }
+      // (players on the ground finish their slide)
+      const k = Math.max(0, 1 - dt * (b.state === "down" ? 6 : 4));
+      b.vx *= k; b.vz *= k;
+      b.x += b.vx * dt; b.z += b.vz * dt;
     }
     if (this.ball.st === "air" || this.ball.st === "loose" || this.ball.st === "dead_air") this.integrateBallSimple(dt);
     else if (this.ball.st === "held" && this.ball.holder) this.attachBall(this.ball.holder);

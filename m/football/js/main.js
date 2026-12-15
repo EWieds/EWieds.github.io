@@ -18,7 +18,7 @@ import { h, toast } from "./ui/dom.js";
 import { svg } from "./ui/icons.js";
 import { Tutorial, LESSONS } from "./tutorial.js";
 import { quickMatch, createPrivate, joinCode, cleanCode } from "./online.js";
-import { packState, packStats, unpackInput, packInput, Mirror, DELAY } from "./online-game.js";
+import { packState, packStats, unpackInput, packInput, Mirror, Predictor, DELAY, diffState, mergeState, diffStats, mergeStats } from "./online-game.js";
 
 const PAD_TO_KEY = { up: "ArrowUp", down: "ArrowDown", left: "ArrowLeft", right: "ArrowRight", action: "Enter", pause: "Escape", switch: "KeyE", cycle: "KeyQ", spin: "Escape" };
 const REPLAY_MAX = 60 * 14;
@@ -26,8 +26,10 @@ const REPLAY_MAX = 60 * 14;
 // how often (ms) a season game in progress is saved while it's being played
 const LIVE_SAVE_EVERY = 5000;
 // online games: how often the host sends the game (ms) while a play is on, and between plays
-const SEND_LIVE = { direct: 1000 / 30, relay: 1000 / 15 };
-const SEND_IDLE = 200;
+const SEND_LIVE = { direct: 1000 / 60, relay: 1000 / 15 };
+const SEND_IDLE = { direct: 200, relay: 400 };
+// a full packet at least this often on the reliable path (ms), in case a delta can't be used
+const KEYFRAME_EVERY = 3000;
 // commands a guest's prompts can send to the host
 const GUEST_CMDS = new Set(["submitPlay", "callTimeout", "coinToss", "coinChoice", "choosePAT", "continueHalftime"]);
 
@@ -110,8 +112,11 @@ class App {
       humans: !!cfg.online, seed: cfg.seed,
     });
     if (this.online) {
-      Object.assign(this.online, { presses: new Set(), click: false, sentAt: 0, sentKey: "", sendAt: 0, pendingEv: [], statsKey: "", statsAt: 0, remote: null, remoteAt: 0, remotePresses: new Set(), remoteClick: false, rtt: null, pingAt: 0, lagQ: [], lagLast: null });
-      if (this.online.guest) this.online.mirror = new Mirror(this.match, DELAY[this.room?.linkKind || "relay"]);
+      Object.assign(this.online, { presses: new Set(), click: false, sentAt: 0, sentKey: "", sendAt: 0, pendingEv: [], statsKey: "", statsAt: 0, remote: null, remoteAt: 0, remotePresses: new Set(), remoteClick: false, rtt: null, pingAt: 0, lagQ: [], lagLast: null, remoteN: 0, guestDelay: null, n: 0, lastMsg: null, frameAt: 0 });
+      if (this.online.guest) {
+        this.online.mirror = new Mirror(this.match, DELAY[this.room?.linkKind || "relay"]);
+        this.online.predictor = new Predictor();
+      }
     }
     this.renderer.build({ home: cfg.home, away: cfg.away, weather: cfg.weather, time: cfg.time, fieldStyle: st.fieldStyle, ballFx: st.ballFx, shadows: st.shadows });
     this.renderer.setCameraMode(st.camera);
@@ -474,7 +479,7 @@ class App {
     if (m.play !== this.replayPlay) { this.replayBuf = []; this.replayPlay = m.play; }
     const bodies = m.bodies.map((b) => ({
       idx: b.idx, team: b.team, rp: b.rp, slot: b.slot, pos: b.pos, x: b.x, y: b.y, z: b.z, vx: b.vx, vz: b.vz, face: b.face,
-      state: b.state, stT: b.stT, anim: b.anim, engaged: b.engaged, hasBall: b.hasBall, jukeSide: b.jukeSide, key: 0, ctrl: false, sprinting: b.sprinting,
+      state: b.state, stT: b.stT, anim: b.anim, engaged: b.engaged, hasBall: b.hasBall, jukeSide: b.jukeSide, fall: b.fall, key: 0, ctrl: false, sprinting: b.sprinting,
     }));
     const B = m.ball;
     const ball = {
@@ -694,7 +699,6 @@ class App {
   onRoomEvent(e) {
     const room = this.room;
     if (!room) return;
-    if (e.type === "link" && this.online?.mirror) this.online.mirror.delay = DELAY[room.linkKind];
     // In a game, a player missing from the room has usually just lost the connection for a
     // moment and rejoins when it returns, so the game only ends after a grace period (see tick).
     if (this.mode === "game" && this.online) {
@@ -755,18 +759,32 @@ class App {
       case "start":
         if (!this.room?.isHost && this.mode !== "game") this.startOnlineMatch({ ...msg, home: cleanOnlineTeam(msg.home, "HOM"), away: cleanOnlineTeam(msg.away, "AWY") }, false);
         break;
-      case "s":
-        if (o?.guest) o.mirror.push(msg, performance.now());
+      case "s": {
+        if (!o?.guest) break;
+        let full = msg;
+        if (msg.dlt) {
+          // a delta on the reliable path: build the whole packet from the one it changes
+          if (!o.relBase || o.relBase.T !== msg.bT) { if (msg.ev?.length) o.mirror.lateEv.push(...msg.ev); break; }
+          full = mergeState(o.relBase, msg);
+        }
+        if (!msg.f) o.relBase = { ...full, ev: [] };
+        o.mirror.push(full, performance.now());
         break;
+      }
       case "st":
-        if (o?.guest) o.mirror.applyStats(msg);
+        if (o?.guest) {
+          const full = msg.dlt ? (o.statsBase ? mergeStats(o.statsBase, msg) : null) : msg;
+          if (full) { o.statsBase = full; o.mirror.applyStats(full); }
+        }
         break;
       case "in":
         if (o?.host) {
-          o.remote = unpackInput(msg);
-          o.remoteAt = performance.now();
-          for (const a of o.remote.pressed) o.remotePresses.add(a);
-          if (o.remote.mouse?.clicked) o.remoteClick = true;
+          const inp = unpackInput(msg);
+          // presses always count; steering only from a newer message (fast ones can arrive out of order)
+          for (const a of inp.pressed) o.remotePresses.add(a);
+          if (inp.mouse?.clicked) o.remoteClick = true;
+          const n = typeof msg.n === "number" ? msg.n : 0;
+          if (n >= o.remoteN) { o.remote = inp; o.remoteN = n; o.remoteAt = performance.now(); }
         }
         break;
       case "cmd":
@@ -774,12 +792,13 @@ class App {
         break;
       case "pg":
         // host's lag check: answer at once
-        if (o?.guest) this.room?.send({ t: "po", c: msg.c });
+        if (o?.guest) this.room?.send({ t: "po", c: msg.c, d: o.mirror.delay });
         break;
       case "po":
         if (o?.host && typeof msg.c === "number") {
           const rtt = Math.min(1500, Math.max(0, performance.now() - msg.c));
           o.rtt = o.rtt == null ? rtt : o.rtt * 0.8 + rtt * 0.2;
+          if (typeof msg.d === "number") o.guestDelay = Math.min(0.4, Math.max(0, msg.d));
         }
         break;
       case "bye":
@@ -815,14 +834,15 @@ class App {
     return { ...r, pressed, mouse: r.mouse ? { ...r.mouse, clicked } : clicked ? { held: false, clicked: true, pick: -1, x: null, z: null } : null };
   }
 
-  // Lag balancing (host). The guest sees the game late (the trip here and the smoothing
-  // buffer, DELAY) and its controls take the trip back, so the guest reacts about
-  // round trip + DELAY behind. The host's own controls are held back by that much, so
-  // neither player reacts faster than the other. Key presses held back still all count.
+  // Lag balancing (host). The guest's own player moves at once (it's predicted), but
+  // the guest sees everyone else late: the trip here plus its smoothing buffer. The
+  // host's own controls are held back by that much, so neither player reacts to the
+  // play faster than the other. Key presses held back still all count.
   lagBalance() {
     const o = this.online;
     if (!o?.host || o.rtt == null || !this.room) return 0;
-    return Math.min(0.4, (o.rtt / 1000) + DELAY[this.room.linkKind]);
+    const buf = o.guestDelay ?? DELAY[this.room.linkKind];
+    return Math.min(0.3, o.rtt / 2000 + buf);
   }
 
   balancedInput(inp, now) {
@@ -853,7 +873,7 @@ class App {
     if (!room) return;
     o.pendingEv.push(...events);
     const busy = m.phase === "live" || m.phase === "presnap" || m.phase === "whistle" || m.phase === "final";
-    const every = busy ? SEND_LIVE[room.linkKind] : SEND_IDLE;
+    const every = busy ? SEND_LIVE[room.linkKind] : SEND_IDLE[room.linkKind];
     if (now - o.sendAt < every && !(o.pendingEv.length && now - o.sendAt > SEND_LIVE.relay)) return;
     o.sendAt = now;
     if (now - o.pingAt > 2000) { o.pingAt = now; room.send({ t: "pg", c: now }); }
@@ -862,32 +882,60 @@ class App {
       o.statsAt = now;
       const st = packStats(m);
       const key = JSON.stringify(st);
-      if (key !== o.statsKey) { o.statsKey = key; room.send(st); }
+      if (key !== o.statsKey) {
+        o.statsKey = key;
+        room.send(o.statsBase ? diffStats(o.statsBase, st) : st);
+        o.statsBase = st;
+      }
     }
-    room.send(packState(m, o.opp, o.pendingEv));
+    // events must arrive: those packets go the reliable way, the rest the fast way
+    const st = packState(m, o.opp, o.pendingEv, o.remoteN);
+    if (room.hasFast && !o.pendingEv.length && m.phase !== "final") room.sendFast(st);
+    else {
+      // reliable path (and the whole database fallback): only what changed
+      const full = !o.relBase || now - o.keyAt > KEYFRAME_EVERY;
+      if (full) o.keyAt = now;
+      room.send(full ? st : diffState(o.relBase, st));
+      o.relBase = JSON.parse(JSON.stringify({ ...st, ev: [] }));
+    }
     o.pendingEv = [];
   }
 
   // Guest: show the host's game, send this player's controls, handle prompts.
   guestTick(now, inp, basis) {
     const o = this.online, m = this.match, room = this.room;
+    const dt = Math.min(0.1, o.frameAt ? (now - o.frameAt) / 1000 : 0);
+    o.frameAt = now;
     const events = o.mirror.step(now);
     const blocked = this.hud.pc || this.hud.modal || this.paused;
     const live = blocked ? { ...EMPTY_INPUT, screenRight: basis.right } : inp;
     if (!blocked) for (const a of live.pressed) o.presses.add(a);
     if (this.pendingSwitch && m.phase === "live") { o.presses.add("switch"); this.pendingSwitch = false; }
     if (!blocked && live.mouse?.clicked) o.click = true;
-    if (room && now - o.sentAt >= SEND_LIVE[room.linkKind]) {
+    // Controls: every frame over the fast channel (steering changes all the time),
+    // otherwise as often as the database path allows. Presses and clicks go reliably.
+    const fast = room?.hasFast;
+    if (room && now - o.sentAt >= (fast ? 0 : SEND_LIVE[room.linkKind])) {
       const msg = packInput(live, o.presses, o.click, this.settings.autoSwitch);
       const key = JSON.stringify(msg);
-      if (key !== o.sentKey || o.presses.size || o.click || now - o.sentAt > 1000) {
-        room.send(msg);
+      const must = o.presses.size || o.click;
+      // (fast: a message every frame, so the host's ack says exactly which steering it has used)
+      if (must || fast || key !== o.sentKey || now - o.sentAt > 1000) {
+        msg.n = ++o.n;
+        if (must) room.send(msg); else room.sendFast(msg);
         o.sentKey = key;
         o.sentAt = now;
+        o.lastMsg = msg;
+        o.sentNow = true;
         o.presses.clear();
         o.click = false;
       }
     }
+    // this player's runner moves right away; the host's packets correct him
+    // (a frame between two database sends counts as part of the next message)
+    if (o.lastMsg) o.predictor.record(o.sentNow ? o.n : o.n + 1, o.lastMsg, dt);
+    o.sentNow = false;
+    o.predictor.apply(m, o.mirror, dt);
     this.handleEvents(events);
     this.managePrompts();
     this.checkFinal(now);

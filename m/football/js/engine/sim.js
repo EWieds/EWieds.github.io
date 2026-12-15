@@ -364,7 +364,7 @@ export const SIM = {
     for (const b of this.bodies) {
       if (b.engaged) { b.anim = "block"; continue; }
       b.anim = "";
-      if (b.state === "down") { b.vx *= 0.8; b.vz *= 0.8; b.x += b.vx * dt; b.z += b.vz * dt; continue; }
+      if (b.state === "down") { const k = Math.max(0, 1 - dt * 6); b.vx *= k; b.vz *= k; b.x += b.vx * dt; b.z += b.vz * dt; continue; }
       let max = b.maxSpd;
       if (b.ctrl && b.inputThisFrame) max *= b.sprinting ? 1 : 0.86;
       else max *= 0.97;
@@ -519,6 +519,8 @@ export const SIM = {
       if (mode === "pass") rate *= 1 + Math.max(0, es[0].t - 1.6) * 0.8;
       if (P.kind === "kickoff" || P.kind === "punt") rate *= d.team === P.off ? 1.3 : 1.0;
       if (carrier && carrier.team !== d.team && dist(carrier.x, carrier.z, d.x, d.z) < 2.4) rate *= 3.2;
+      // a QB taking off: rushers near him fight off their blocks to go get him
+      else if (mode === "pass" && d.team === P.def && this.qbRunning() && dist(P.passer.x, P.passer.z, d.x, d.z) < 7) rate *= 2;
       if (d.role?.type === "pursue" && carrier && dist(carrier.x, carrier.z, d.x, d.z) > 6) rate *= 0.6;
       d.shed = (d.shed || 0) + dt * rate * (0.6 + this.rng() * 0.8);
       // holding
@@ -552,7 +554,14 @@ export const SIM = {
     const hx = Math.sin(b.face), hz = Math.cos(b.face);
     B.x = b.x + hx * 0.28 - hz * 0.18;
     B.z = b.z + hz * 0.28 + hx * 0.18;
-    B.y = b.state === "down" ? 0.3 : 1.15 + (b.y || 0);
+    B.y = 1.15 + (b.y || 0);
+    // on the ground he keeps it tucked under his chest (or on it, lying on his back)
+    if (b.state === "down") {
+      const back = (b.fall ?? 1) < 0;
+      B.x = b.x + hx * (back ? -1.1 : 1.15);
+      B.z = b.z + hz * (back ? -1.1 : 1.15);
+      B.y = back ? 0.42 : 0.22;
+    }
   },
 
   transferBall(from, to, dur, arc = 0.5) {
@@ -630,13 +639,15 @@ export const SIM = {
     const vBul = 16 + thp * 0.1, vLob = 10.5 + thp * 0.075;
     const vh = lerp(vLob, vBul, bullet);
     let px = rec.x, pz = rec.z;
-    const rvx = rec.state === "down" ? 0 : rec.vx, rvz = rec.state === "down" ? 0 : rec.vz;
     for (let i = 0; i < 4; i++) {
       const d = dist(rx, rz, px, pz);
       const t = d / vh + 0.05;
-      px = rec.x + rvx * t; pz = rec.z + rvz * t;
+      // a lob is put a touch short: he can come back to it, but not catch one over his head
+      ({ x: px, z: pz } = this.predictReceiver(rec, t * lerp(0.9, 1, bullet)));
     }
-    px += opts.leadX || 0; pz += opts.leadZ || 0;
+    // the stick nudges the throw; on a lob, a long nudge sails it past him, so it counts for less
+    const nudge = lerp(0.45, 1, bullet);
+    px += (opts.leadX || 0) * nudge; pz += (opts.leadZ || 0) * nudge;
     px = clamp(px, -HALF_W - 1, HALF_W + 1);
     pz = clamp(pz, -END + 0.5, END - 0.5);
     let d = dist(rx, rz, px, pz);
@@ -683,6 +694,26 @@ export const SIM = {
         break;
       }
     }
+  },
+
+  // Where a receiver will be in t seconds: along the rest of his route when he's running one
+  // (so a lob lands where he breaks to, not where he'd be if he kept running straight).
+  predictReceiver(rec, t) {
+    if (rec.state === "down") return { x: rec.x, z: rec.z };
+    const r = rec.role;
+    const cur = Math.hypot(rec.vx, rec.vz);
+    if (r?.type !== "route" || !r.pts || this.play.t < (r.delay || 0)) return { x: rec.x + rec.vx * t, z: rec.z + rec.vz * t };
+    if (r.i >= r.pts.length) return { x: rec.x, z: rec.z }; // settled in a soft spot
+    // he runs his route at about 95% speed, still speeding up if he isn't there yet
+    const sp = Math.min(rec.maxSpd * 0.95, cur + 1.5);
+    let left = sp * t, x = rec.x, z = rec.z;
+    for (let i = r.i; i < r.pts.length && left > 0; i++) {
+      const p = r.pts[i];
+      const d = Math.hypot(p.x - x, p.z - z);
+      if (d >= left) return { x: x + (p.x - x) / d * left, z: z + (p.z - z) / d * left };
+      left -= d; x = p.x; z = p.z;
+    }
+    return { x, z };
   },
 
   throwAway(qb) {
@@ -1305,6 +1336,31 @@ export const SIM = {
     d.hitStick = false;
   },
 
+  // Which way a tackled runner goes down: his momentum plus the hit. Driven back by a
+  // head-on hit he lands on his back; otherwise he falls forward, and the tackler lands on him.
+  fallFromHit(c, d) {
+    let px = c.vx, pz = c.vz;
+    if (d) {
+      const dx = c.x - d.x, dz = c.z - d.z, dl = Math.hypot(dx, dz) || 1;
+      const hit = Math.max(2.5, d.speed) * 0.8;
+      px += dx / dl * hit; pz += dz / dl * hit;
+    }
+    const pl = Math.hypot(px, pz);
+    if (pl > 0.3) {
+      const along = Math.sin(c.face) * px + Math.cos(c.face) * pz;
+      if (along >= 0) { c.face = Math.atan2(px, pz); c.fall = 1; }
+      else { c.face = Math.atan2(-px, -pz); c.fall = -1; }
+    } else c.fall = 1;
+    // both slide a little with the hit instead of stopping dead
+    const slide = Math.min(pl, 7) * 0.55;
+    c.vx = pl > 0.3 ? px / pl * slide : 0; c.vz = pl > 0.3 ? pz / pl * slide : 0;
+    if (d) {
+      d.face = Math.atan2(c.x - d.x, c.z - d.z);
+      d.fall = 1;
+      d.vx = c.vx * 0.9 + Math.sin(d.face) * 1.2; d.vz = c.vz * 0.9 + Math.cos(d.face) * 1.2;
+    }
+  },
+
   carrierDown(c, d, how) {
     const P = this.play;
     if (P.ended) return;
@@ -1316,6 +1372,7 @@ export const SIM = {
     if (how === "slide") z -= f * 0.3;
     c.state = "down"; c.stT = 2.2;
     if (d) { d.state = "down"; d.stT = 1.8; d.downOn = c.idx; }
+    this.fallFromHit(c, d);
     const yf = this.yfog(c.team, z);
     if (d) {
       this.ps(d.rp).tkl++;

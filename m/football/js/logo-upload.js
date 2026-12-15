@@ -2,7 +2,7 @@
 //
 // A player crops their picture to a square (ui/crop.js), which becomes a
 // 512 x 512 PNG (transparent parts stay transparent). It's sent to
-// the Worker (worker/logo-check.js), which checks it for adult, hateful or rude
+// the Worker (worker/picture-check.js), which checks it for adult, hateful or rude
 // content and words, then uploads it to Cloudinary with the uploader's UID, so
 // /api/profile/delete-photo (worker/cloudinary.js) can delete it when it's
 // replaced or the season is deleted.
@@ -18,7 +18,7 @@ const MAX_BYTES = 10 * 1024 * 1024;
 const SIZE = 512;
 const TYPES = ["image/png", "image/jpeg", "image/webp"];
 
-export const LOGO_UPLOAD_HELP = "PNG, JPG or WebP, up to 10 MB. A square picture with a transparent background looks best.";
+export const LOGO_UPLOAD_HELP = "PNG, JPG or WebP, up to 10 MB. A square picture looks best; you can remove its background before it uploads.";
 
 export { isUploadedLogoUrl };
 

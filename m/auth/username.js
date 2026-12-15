@@ -9,6 +9,7 @@ import {
   getFirestore, doc, getDoc, setDoc, updateDoc, collection, query, where, getDocs, limit, runTransaction
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 import { syncLeaderboards } from "/m/auth/leaderboards.js?v=1";
+import { isInappropriate } from "/m/auth/name-filter.js?v=1";
 
 export const USERNAME_MAX = 20;
 
@@ -17,6 +18,8 @@ export function validateUsername(username) {
   if (!username) return "Please choose a username.";
   if (username.length > USERNAME_MAX) return `Username must be ${USERNAME_MAX} characters or fewer.`;
   if (username.includes("/m/")) return "Username can't contain a slash (/m/).";
+  // The same word filter as Carzzy Football team names (/m/auth/name-filter.js).
+  if (isInappropriate(username)) return "That username isn't allowed. Please pick something else.";
   return "";
 }
 

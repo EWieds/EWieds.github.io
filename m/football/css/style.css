@@ -98,7 +98,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #05070b; col
 .seg button.on { background: var(--gold); color: #111; border-color: var(--gold); font-weight: 700; }
 .seg button:disabled { opacity: 0.35; cursor: not-allowed; }
 input[type=range] { width: 200px; accent-color: var(--gold); }
-input[type=text] { background: var(--panel2); border: 1px solid var(--line); color: var(--ink); padding: 8px; font-size: 14px; border-radius: 3px; }
+input[type=text], input[type=number], select { background: var(--panel2); border: 1px solid var(--line); color: var(--ink); padding: 8px; font-size: 14px; border-radius: 3px; }
 
 /* tables */
 table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -194,6 +194,8 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .pc-head { display: flex; align-items: flex-end; gap: 18px; margin-bottom: 10px; }
 .pc-title { font-family: var(--head); font-size: 28px; }
 .pc-sit { color: var(--dim); font-size: 14px; }
+.pc-score { position: static; transform: none; margin-left: auto; flex-shrink: 0; }
+@media (max-width: 700px) { .pc-head { flex-wrap: wrap; } .pc-score { margin-left: 0; } }
 .pc-groups { display: flex; gap: 4px; margin-bottom: 10px; flex-wrap: wrap; }
 .pc-groups button { padding: 8px 14px; background: rgba(255,255,255,0.06); border: 1px solid var(--line); color: var(--dim); font-weight: 700; cursor: pointer; font-size: 13px; text-transform: uppercase; letter-spacing: 0.5px; }
 .pc-groups button.on { background: var(--gold); color: #111; border-color: var(--gold); }
@@ -264,6 +266,7 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .cropdlg .cropbox { height: min(360px, 55vh); background: #0b0d10; border-radius: 8px; overflow: hidden; }
 .cropdlg .cropper-line, .cropdlg .cropper-point, .cropdlg .cropper-point.point-se::before { background-color: #ffd23f; }
 .cropdlg .cropper-view-box { outline: 2px solid #ffd23f; outline-color: #ffd23f; }
+.cropdlg input[type=checkbox] { accent-color: var(--gold); width: 18px; height: 18px; margin: 0; }
 
 /* Tutorial lessons: checklist card in the top-left corner of the game */
 .tut-card { position: absolute; z-index: 5; top: 14px; left: 14px; width: 330px; max-width: calc(100vw - 28px); background: rgba(8,12,18,0.88); border: 1px solid rgba(255,210,63,0.45); border-radius: 6px; padding: 12px 14px; font-size: 13px; line-height: 1.5; color: var(--ink); }
