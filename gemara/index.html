@@ -213,7 +213,7 @@ function lsLoad(){try{return JSON.parse(localStorage.getItem(LSK)||'null')}catch
 function lsSave(){try{localStorage.setItem(LSK,JSON.stringify(S))}catch(e){}}
 function applyTheme(){try{var m=S.theme||'dark',l=m==='light'||(m==='auto'&&matchMedia('(prefers-color-scheme: light)').matches);document.documentElement.classList.toggle('light',l)}catch(e){}}
 try{matchMedia('(prefers-color-scheme: light)').addEventListener('change',applyTheme)}catch(e){}
-function adopt(o){if(o&&o.v===1){S=Object.assign(blank(),JSON.parse(JSON.stringify(o)));try{gFix();shabFix()}catch(e){}applyTheme()}}
+function adopt(o){if(o&&o.v===1){S=Object.assign(blank(),JSON.parse(JSON.stringify(o)));try{cardFix();gFix();shabFix()}catch(e){}applyTheme()}}
 /* ---------- sound effects (synthesized, no files) ---------- */
 var AC=null;
 function sfx(k,n){if(S.sfx===0)return;try{if(!AC){var C=window.AudioContext||window.webkitAudioContext;if(!C)return;AC=new C()}if(AC.state==='suspended')AC.resume();
@@ -378,6 +378,7 @@ function gReady(k){var st=S.gram[k];if(!st)return false;var l=st.h.slice(-6);if(
   var pool=G.filter(function(x){return x[0]===k}),roots={},unseen=0;pool.forEach(function(x){roots[x[2]]=1;if(!st.seen[x[2]+'|'+x[1]])unseen++});
   var r={},f=0;l.forEach(function(x){r[x[1]]=1;if(x[2])f++});
   return Object.keys(r).length>=Math.min(4,Object.keys(roots).length)&&f>=Math.min(2,unseen)}
+function cardFix(){if(!S||!S.cards||!K||!K.length)return;var has={},byT={};K.forEach(function(k,i){has[k]=1;byT[V.words[i].t]=k});Object.keys(S.cards).forEach(function(k){if(has[k])return;var t=k.slice(k.indexOf(':')+1).replace(/#\d+$/,''),nk=byT[t];if(!nk)return;var a=S.cards[k],b=S.cards[nk];if(!b||(a&&b&&a[2]>b[2]))S.cards[nk]=a;delete S.cards[k];if(S.hooks&&S.hooks[k]){if(!S.hooks[nk])S.hooks[nk]=S.hooks[k];delete S.hooks[k]}})}
 function gFix(){if(!S||!S.gram||!G||!G.length)return;Object.keys(S.gram).forEach(function(k){var st=S.gram[k];if(st&&!st.m&&gReady(k))st.m=1})}
 function gRecord(q,ok){var st=gState(q.k);st.h.push([ok?1:0,q.it[2],q.fresh?1:0]);if(st.h.length>12)st.h.shift();st.seen[q.it[2]+'|'+q.it[1]]=1;st.n++;
   var nowM=null;if(!st.m&&gReady(q.k)){st.m=1;nowM=q.k}
@@ -824,7 +825,7 @@ var o=lsLoad();if(o)adopt(o);applyTheme();
 Promise.all([fetch('vocab.json').then(function(r){return r.json()}),fetch('grammar.json').then(function(r){return r.json()}).catch(function(){return []})]).then(function(r){
   V=r[0];G=r[1]||[];var seen={};K=V.words.map(function(w){return keyOf(w,seen)});
   if(Object.keys(S.cards).length&&!S.ob)S.ob=1;
-  gFix();shabFix();render();initStore();loadCtx();setInterval(function(){if(S.ob&&shabbosNow()!==lastRest&&view==='home'&&!sheet)render()},30000)}).catch(function(){$('#app').innerHTML='<div class="card"><b>The word list did not load.</b><p class="muted">Reload the page.</p></div>'});
+  cardFix();gFix();shabFix();render();initStore();loadCtx();setInterval(function(){if(S.ob&&shabbosNow()!==lastRest&&view==='home'&&!sheet)render()},30000)}).catch(function(){$('#app').innerHTML='<div class="card"><b>The word list did not load.</b><p class="muted">Reload the page.</p></div>'});
 })();
 </script>
 <style id="theme">
