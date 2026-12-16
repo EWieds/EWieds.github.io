@@ -405,15 +405,15 @@ function ansGram(n){var q=cur().q;if(SES.ans!=null)return;var o=q.opts[n];SES.an
 
 /* ---------- views ---------- */
 function goalPct(){var dr=S.days[today()];if(!dr)return 0;var goal=(dr.due0||0)+(S.newPerDay||150);if(!goal)return 1;var done=(dr.r||0);return Math.min(1,done/goal)}
-function ringSvg(p){var r=48,c=2*Math.PI*r;return '<svg viewBox="0 0 110 110"><circle cx="55" cy="55" r="'+r+'" fill="none" stroke="var(--line)" stroke-width="10"/><circle cx="55" cy="55" r="'+r+'" fill="none" stroke="var(--acc)" stroke-width="10" stroke-linecap="round" stroke-dasharray="'+c+'" stroke-dashoffset="'+(c*(1-p))+'" style="transition:stroke-dashoffset .6s ease"/></svg>'}
+function ringSvg(p){var r=48,c=2*Math.PI*r;return '<svg viewBox="0 0 110 110"><defs><linearGradient id="ringg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f6d58a"/><stop offset="1" stop-color="#d9982f"/></linearGradient></defs><circle class="rtrack" cx="55" cy="55" r="'+r+'" fill="none" stroke="var(--line)" stroke-width="10"/><circle cx="55" cy="55" r="'+r+'" fill="none" stroke="url(#ringg)" stroke-width="10" stroke-linecap="round" stroke-dasharray="'+c+'" stroke-dashoffset="'+(c*(1-p))+'" style="transition:stroke-dashoffset .6s ease"/></svg>'}
 function render(){var a=$('#app');if(!V.words.length)return;var y=window.scrollY;a.classList.toggle('wide',view==='ck'||view==='daf');a.innerHTML=view==='ses'?vSes():view==='end'?vEnd():view==='ck'?vCk():view==='daf'?vDaf():view==='sug'?vSug():vHome();if(view==='daf'||view==='ck')window.scrollTo(0,y);mountDafs();renderSheet()}
 function curUnit(){for(var u=0;u<V.units.length;u++){var ids=unitWords(V.units[u].id);if(ids.some(function(i){return !card(i)}))return V.units[u].id}return null}
 function vHome(){
   if(!S.ob)return vOnboard();
   var t=today(),due=countDue(),nl=newLeftToday(),p=goalPct(),cov=coverage(),cu=curUnit(),stk=streak(),dr=S.days[t]||{r:0};
   var doneToday=due===0&&nl===0;
-  var h='<div class="top"><div class="brand">Gemara <b>Workbook</b></div><div class="grow"></div><span class="chip fire" title="Study-day streak">🔥 '+stk+'</span><button class="icon-btn" data-act="menu" aria-label="Menu">☰</button></div>';
-  h+='<div class="card fade"><div class="hero"><div class="ring">'+ringSvg(p)+'<div class="lbl"><div><b>'+Math.round(p*100)+'%</b><span>today</span></div></div></div><div>';
+  var h='<div class="top"><div class="brand"><span class="logo" aria-hidden="true"></span><span>Gemara <b>Workbook</b></span></div><div class="grow"></div><span class="chip fire" title="Study-day streak">🔥 '+stk+'</span><button class="icon-btn" data-act="menu" aria-label="Menu">☰</button></div>';
+  h+='<div class="card hero-card fade"><div class="hero"><div class="ring">'+ringSvg(p)+'<div class="lbl"><div><b>'+Math.round(p*100)+'%</b><span>today</span></div></div></div><div>';
   if(doneToday)h+='<div style="font-size:20px;font-weight:700">Done for today ✓</div><div class="muted small" style="margin:4px 0 12px">Every review cleared and today\'s new words learned. Go read a daf.</div><div class="row"><button class="btn soft" data-act="extra">Learn 10 more</button>'+(gActive().length?'<button class="btn ghost sm" data-act="gramonly">Grammar round</button>':'')+'</div>';
   else h+='<div class="small muted">'+(due?'<b style="color:var(--ink)">'+due+'</b> review'+(due===1?'':'s')+' due · ':'')+'<b style="color:var(--ink)">'+nl+'</b> new word'+(nl===1?'':'s')+' left today</div><div style="margin-top:12px"><button class="btn big" data-act="go">'+(dr.r?'Continue':'Start today')+'</button></div><div class="keyhint" style="text-align:left">Short rounds of about 20. Stop whenever you like.</div>';
   h+='</div></div></div>';
@@ -422,12 +422,12 @@ function vHome(){
   if(!S.dafs.length&&Object.keys(S.cards).length>=1&&!(S.ckLater===t))h+='<div class="banner fade"><b>Baseline checkpoint</b><div class="small" style="margin:4px 0 10px">Take 10 minutes to test yourself on a real daf now, so you can watch the number climb.</div><div class="row"><button class="btn gold sm" data-act="ck">Start checkpoint</button><button class="btn ghost sm" data-act="cklater">Later</button></div></div>';
   else if(S.dafs.length&&since>=5&&S.ckLater!==t)h+='<div class="banner fade"><b>Checkpoint due</b><div class="small" style="margin:4px 0 10px">'+since+' study days since your last daf test. Test yourself on one random daf and one you know.</div><div class="row"><button class="btn gold sm" data-act="ck">Start checkpoint</button><button class="btn ghost sm" data-act="cklater">Later</button></div></div>';
   // coverage
-  h+='<div class="card fade"><div class="small muted">Words you can read on an average page of Gemara, Rashi and Tosafos</div><div class="cov" style="margin-top:6px"><b>'+cov.toFixed(1)+'%</b><span class="muted small">of '+(V.total||88)+'% in the deck</span></div><div class="meter"><i style="width:'+Math.min(100,cov)+'%"></i></div><div class="small muted" style="margin-top:8px">Weighted by how often each word appears in the whole Bavli, Rashi and Tosafos. About 95% is where reading starts to flow.</div></div>';
-  var ls=Object.keys(S.cards).length;h+='<div class="card fade"><div class="row"><div><b>Learn a sugya</b><div class="small muted">'+(ls<120?'Unlocks after about 120 words. ':'')+'Real sugyos, one line at a time: name each move, say it in full, see what the Gemara leaves unsaid.'+(S.sug&&S.sug.n?' · '+S.sug.n+' done':'')+'</div></div><div class="grow"></div><button class="btn sm'+(ls<120?' ghost':'')+'" data-act="sug">Start</button></div></div>';
-  h+='<div class="card fade"><div class="row"><div><b>Read a daf</b><div class="small muted">Any amud in Shas, with the words you\'ve learned marked. Tap a word to see it.</div></div><div class="grow"></div><button class="btn sm soft" data-act="daf">Open</button></div></div>';
+  h+='<div class="card covcard fade"><div class="small muted">Words you can read on an average page of Gemara, Rashi and Tosafos</div><div class="cov" style="margin-top:6px"><b>'+cov.toFixed(1)+'%</b><span class="muted small">of '+(V.total||88)+'% in the deck</span></div><div class="meter"><i style="width:'+Math.min(100,cov)+'%"></i></div><div class="small muted" style="margin-top:8px">Weighted by how often each word appears in the whole Bavli, Rashi and Tosafos. About 95% is where reading starts to flow.</div></div>';
+  var ls=Object.keys(S.cards).length;h+='<div class="card feat fade"><div class="row"><div class="ftile he">ס</div><div class="grow"><b>Learn a sugya</b><div class="small muted">'+(ls<120?'Unlocks after about 120 words. ':'')+'Real sugyos, one line at a time: name each move, say it in full, see what the Gemara leaves unsaid.'+(S.sug&&S.sug.n?' · '+S.sug.n+' done':'')+'</div></div><div class="grow"></div><button class="btn sm'+(ls<120?' ghost':'')+'" data-act="sug">Start</button></div></div>';
+  h+='<div class="card feat fade"><div class="row"><div class="ftile gold he">ד</div><div class="grow"><b>Read a daf</b><div class="small muted">Any amud in Shas, with the words you\'ve learned marked. Tap a word to see it.</div></div><div class="grow"></div><button class="btn sm soft" data-act="daf">Open</button></div></div>';
   // grammar
   var nm=gMasteredN(),act=gActive();
-  h+='<div class="card fade"><div class="row"><b>Grammar patterns</b><div class="grow"></div><span class="small muted">'+nm+' / '+GS.length+' mastered</span></div><div class="gdots">'+GS.map(function(s){return '<i class="'+(gM(s[0])?'m':act.indexOf(s[0])>=0?'a':'')+'" title="'+esc(s[1])+'"></i>'}).join('')+'</div><div class="small muted" style="margin-top:8px">'+(act.length?'Now practicing: '+act.map(function(k){return esc(GS.filter(function(s){return s[0]===k})[0][1])}).join(' · ')+'. Mixed into your rounds automatically.':'All mastered. They come back now and then to stay sharp.')+'</div></div>';
+  h+='<div class="card feat fade"><div class="row"><div class="ftile plum he">ב</div><b>Grammar patterns</b><div class="grow"></div><span class="small muted">'+nm+' / '+GS.length+' mastered</span></div><div class="gdots">'+GS.map(function(s){return '<i class="'+(gM(s[0])?'m':act.indexOf(s[0])>=0?'a':'')+'" title="'+esc(s[1])+'"></i>'}).join('')+'</div><div class="small muted" style="margin-top:8px">'+(act.length?'Now practicing: '+act.map(function(k){return esc(GS.filter(function(s){return s[0]===k})[0][1])}).join(' · ')+'. Mixed into your rounds automatically.':'All mastered. They come back now and then to stay sharp.')+'</div></div>';
   // path
   h+='<div class="sec">Your path</div><div class="card units" style="padding:6px 14px">';
   var doneN=0,list=[];V.units.forEach(function(U){var ids=unitWords(U.id),n=ids.length,l=0;ids.forEach(function(i){if(card(i))l++});if(l===n)doneN++;list.push({U:U,n:n,l:l,p:list.length+1})});
@@ -440,7 +440,7 @@ function vHome(){
   if(ci>=list.length)h+='<div class="card" style="text-align:center"><b>Every word in the deck has been taught.</b><div class="small muted">Keep clearing reviews and logging checkpoints; send Claude your miss bank to add more.</div></div>';
   return h;
 }
-function vOnboard(){return '<div class="top"><div class="brand">Gemara <b>Workbook</b></div></div><div class="card fade"><h2 style="margin:0 0 8px;font-size:26px">Learn every word on the daf.</h2><p class="muted">Press one button each day. The app decides what you need: reviews of words that are fading, new words taught one card at a time, and grammar patterns until you can apply them to any verb.</p><ol class="small"><li><b>Real lines.</b> Most words are taught and reviewed inside a real line of Gemara, and every few cards you read a line made mostly of words you know. Tap any word to see it. Menu → Read a daf opens any amud in Shas with your words marked.</li><li><b>New words</b> come as quiz cards. Right on the first try = you already know it, gone for 2 months. Don\'t know? Press 0 and it comes back a few cards later.</li><li><b>Reviews</b>: think of the meaning, tap to check, then say whether you got it.</li><li><b>Every few days</b> a checkpoint asks you to read a real daf and log what you missed.</li></ol><label for="ob-goal">New words per day</label><select id="ob-goal"><option value="100">100 · about 1¼ hours a day once reviews build up</option><option value="150" selected>150 · about 1½–2 hours (recommended)</option><option value="200">200 · about 2½ hours</option></select><div style="margin-top:16px"><button class="btn big" data-act="obgo">Start</button></div></div>'}
+function vOnboard(){return '<div class="top"><div class="brand"><span class="logo" aria-hidden="true"></span><span>Gemara <b>Workbook</b></span></div></div><div class="card fade"><h2 style="margin:0 0 8px;font-size:26px">Learn every word on the daf.</h2><p class="muted">Press one button each day. The app decides what you need: reviews of words that are fading, new words taught one card at a time, and grammar patterns until you can apply them to any verb.</p><ol class="small"><li><b>Real lines.</b> Most words are taught and reviewed inside a real line of Gemara, and every few cards you read a line made mostly of words you know. Tap any word to see it. Menu → Read a daf opens any amud in Shas with your words marked.</li><li><b>New words</b> come as quiz cards. Right on the first try = you already know it, gone for 2 months. Don\'t know? Press 0 and it comes back a few cards later.</li><li><b>Reviews</b>: think of the meaning, tap to check, then say whether you got it.</li><li><b>Every few days</b> a checkpoint asks you to read a real daf and log what you missed.</li></ol><label for="ob-goal">New words per day</label><select id="ob-goal"><option value="100">100 · about 1¼ hours a day once reviews build up</option><option value="150" selected>150 · about 1½–2 hours (recommended)</option><option value="200">200 · about 2½ hours</option></select><div style="margin-top:16px"><button class="btn big" data-act="obgo">Start</button></div></div>'}
 function vSes(){var it=cur();if(!it){endRound();return ''}
   var pct=100*SES.i/SES.q.length,h='<div class="sbar"><button class="icon-btn" data-act="quit" aria-label="End round">✕</button><div class="prog"><i style="width:'+pct+'%"></i></div><div class="combo">'+(SES.combo>=3?'🔥'+SES.combo:'')+'</div></div>';
   if(SES.flash){h+='<div class="flash fade"><b style="color:var(--acc)">✓ Known:</b> <span class="he">'+esc(SES.flash.t)+'</span> = '+esc(short(SES.flash.g,60))+'</div>';SES.flash=null}
@@ -502,7 +502,7 @@ function vGram(q){var it=q.it,sk=GS.filter(function(s){return s[0]===q.k})[0];
   if(SES.ans!=null){var ok=SES.ans===it;h+='<div class="reveal '+(ok?'':'bad')+' pop"><div class="small" style="font-weight:700;color:'+(ok?'var(--acc)':'var(--bad)')+'">'+(ok?'Right':'Not quite')+'</div><div><span class="he" style="font-size:22px">'+esc(it[1])+'</span> = '+esc(it[3])+'</div><div class="small" style="margin-top:6px"><b>Pattern:</b> '+esc(sk[2])+'</div>'+(SES.justM?'<div style="margin-top:8px;font-weight:700;color:var(--acc)">★ Pattern mastered: '+esc(sk[1])+'</div>':'')+'</div><div class="actions"><button class="btn big" data-act="next">Next</button><div class="keyhint">space</div></div>'}
   return h+'</div>'}
 function vEnd(){var s=SES.st,acc=(s.rev+s.nw+s.gram)?Math.round(100*(s.revOk+s.nw+s.gramOk)/(s.rev+s.nw+s.gram)):0,due=countDue(),nl=newLeftToday(),more=due||nl,p=goalPct();
-  var h='<div class="card fade" style="text-align:center"><div style="font-size:40px">'+(p>=1?'🎉':'✓')+'</div><div style="font-size:24px;font-weight:700;margin:4px 0">'+(p>=1?'Today\'s goal done':'Round complete')+'</div><div class="muted small">'+Math.max(1,Math.round(SES.sec/60))+' min'+(SES.best>=5?' · best streak '+SES.best:'')+'</div>';
+  var h='<div class="card end-card fade" style="text-align:center"><div class="end-badge'+(p>=1?' gold':'')+'">'+(p>=1?'★':'✓')+'</div><div class="end-title">'+(p>=1?'Today\'s goal done':'Round complete')+'</div><div class="muted small">'+Math.max(1,Math.round(SES.sec/60))+' min'+(SES.best>=5?' · best streak '+SES.best:'')+'</div>';
   h+='<div class="stats"><div class="stat"><b>'+s.nw+'</b><span>new words'+(s.known?' ('+s.known+' right first try, back in a couple days)':'')+'</span></div><div class="stat"><b>'+s.rev+'</b><span>reviews</span></div><div class="stat"><b>'+acc+'%</b><span>right</span></div></div>';
   var d=SES.cov1-SES.cov0;h+='<div class="small muted">Page coverage</div><div class="cov" style="justify-content:center"><b>'+SES.cov1.toFixed(1)+'%</b>'+(d>0.005?'<span class="small" style="color:var(--acc);font-weight:700">+'+d.toFixed(2)+'</span>':'')+'</div>';
   if(s.lapse)h+='<div class="small muted" style="margin-top:8px">'+s.lapse+' word'+(s.lapse===1?'':'s')+' you\'d learned didn\'t come to you in a real line. '+(s.lapse===1?'It\'s':'They\'re')+' back in reviews.</div>';
@@ -691,5 +691,195 @@ Promise.all([fetch('vocab.json').then(function(r){return r.json()}),fetch('gramm
   render();initStore();loadCtx()}).catch(function(){$('#app').innerHTML='<div class="card"><b>The word list did not load.</b><p class="muted">Reload the page.</p></div>'});
 })();
 </script>
+<style id="theme">
+/* ===== Theme: emerald, gold and parchment ===== */
+:root{
+  --bg:#f5efe3;--card:rgba(255,253,248,.86);--card-s:#fffdf8;--ink:#1b1a15;--muted:#6b6555;--line:#e6dcc7;
+  --acc:#1a6049;--acc-2:#2b8466;--acc-3:#3fa07c;--accbg:#e1efe7;--gold:#a8721a;--gold-2:#e4b65a;--goldbg:#fbf0da;
+  --bad:#b23a24;--badbg:#fbe8e3;
+  --g-acc:linear-gradient(135deg,#21765a 0%,#175440 55%,#123f31 100%);
+  --g-gold:linear-gradient(135deg,#f3cf7c 0%,#dfa441 60%,#c98a28 100%);
+  --g-meter:linear-gradient(90deg,#1a6049,#3fa07c 70%,#e4b65a);
+  --shadow:0 1px 2px rgba(60,45,15,.05),0 10px 30px -12px rgba(60,45,15,.18);
+  --shadow-lg:0 2px 6px rgba(20,60,45,.10),0 22px 48px -18px rgba(20,60,45,.45);
+  --glass:blur(14px) saturate(1.25);
+}
+@media(prefers-color-scheme:dark){:root{
+  --bg:#0d1411;--card:rgba(24,31,27,.80);--card-s:#18201b;--ink:#ece7da;--muted:#98a096;--line:#2a342e;
+  --acc:#72c9a7;--acc-2:#8fdcbc;--acc-3:#5fb995;--accbg:#163028;--gold:#e7bb62;--gold-2:#f3cf7c;--goldbg:#2a2316;
+  --bad:#f08f7a;--badbg:#33201b;
+  --g-acc:linear-gradient(135deg,#86dbb9 0%,#5cb894 60%,#43a07c 100%);
+  --g-meter:linear-gradient(90deg,#3fa07c,#72c9a7 70%,#f3cf7c);
+  --shadow:0 1px 2px rgba(0,0,0,.35),0 12px 32px -14px rgba(0,0,0,.6);
+  --shadow-lg:0 2px 6px rgba(0,0,0,.4),0 24px 50px -18px rgba(0,0,0,.75);
+}}
+
+/* page */
+html{background:var(--bg)}
+body{
+  background:
+    radial-gradient(1100px 560px at 8% -12%,rgba(31,110,82,.13),transparent 62%),
+    radial-gradient(900px 520px at 108% -4%,rgba(222,166,64,.17),transparent 58%),
+    radial-gradient(900px 700px at 50% 118%,rgba(31,110,82,.08),transparent 62%),
+    linear-gradient(180deg,#f9f4ea 0%,#f1e8d6 100%);
+  background-attachment:fixed;
+  -webkit-font-smoothing:antialiased;
+}
+@media(prefers-color-scheme:dark){body{
+  background:
+    radial-gradient(1100px 560px at 8% -12%,rgba(63,160,124,.17),transparent 62%),
+    radial-gradient(900px 520px at 108% -4%,rgba(231,187,98,.09),transparent 58%),
+    radial-gradient(900px 700px at 50% 118%,rgba(63,160,124,.08),transparent 62%),
+    linear-gradient(180deg,#0f1714 0%,#0a0f0d 100%);
+  background-attachment:fixed}}
+::selection{background:color-mix(in srgb,var(--gold-2) 45%,transparent)}
+:focus-visible{outline:2px solid var(--acc-3);outline-offset:2px;border-radius:10px}
+h2,.brand,.end-title,.big-n,.cov b,.ring .lbl b{font-family:'Frank Ruhl Libre','Iowan Old Style',Georgia,serif}
+
+/* top bar */
+.top{padding:8px 0 14px}
+.brand{display:flex;align-items:center;gap:10px;font-size:22px;font-weight:700;letter-spacing:-.005em}
+.brand b{background:linear-gradient(90deg,var(--acc) 0%,var(--acc-3) 55%,var(--gold) 100%);-webkit-background-clip:text;background-clip:text;color:transparent}
+.logo{width:34px;height:34px;border-radius:10px;flex:none;background:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%231f5f4a%22/%3E%3Crect%20x%3D%227%22%20y%3D%227%22%20width%3D%2250%22%20height%3D%2250%22%20rx%3D%229%22%20fill%3D%22none%22%20stroke%3D%22%23e0b25c%22%20stroke-width%3D%222%22/%3E%3Ctext%20x%3D%2232%22%20y%3D%2245%22%20text-anchor%3D%22middle%22%20font-family%3D%22%27Frank%20Ruhl%20Libre%27%2C%27David%27%2C%27Times%20New%20Roman%27%2Cserif%22%20font-size%3D%2238%22%20font-weight%3D%22700%22%20fill%3D%22%23f6f1e6%22%3E%D7%92%3C/text%3E%3C/svg%3E") center/cover;box-shadow:0 4px 12px -4px rgba(20,70,52,.55),0 0 0 1px rgba(255,255,255,.35) inset}
+.chip{background:var(--card);backdrop-filter:var(--glass);-webkit-backdrop-filter:var(--glass);border-color:var(--line);box-shadow:var(--shadow)}
+.chip.fire{background:linear-gradient(135deg,var(--goldbg),var(--card));border-color:color-mix(in srgb,var(--gold) 30%,var(--line))}
+.icon-btn{background:var(--card);backdrop-filter:var(--glass);-webkit-backdrop-filter:var(--glass);border-radius:12px;box-shadow:var(--shadow);transition:transform .12s,box-shadow .15s}
+.icon-btn:hover{transform:translateY(-1px)}
+
+/* cards */
+.card{background:var(--card);backdrop-filter:var(--glass);-webkit-backdrop-filter:var(--glass);border:1px solid color-mix(in srgb,var(--line) 85%,transparent);border-radius:22px;padding:20px;box-shadow:var(--shadow);margin:14px 0}
+.fade{animation:rise .38s cubic-bezier(.2,.7,.2,1) both}
+@keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.wrap>.card.fade:nth-of-type(2){animation-delay:.03s}.wrap>.card.fade:nth-of-type(3){animation-delay:.06s}.wrap>.card.fade:nth-of-type(4){animation-delay:.09s}.wrap>.card.fade:nth-of-type(5){animation-delay:.12s}
+
+/* hero */
+.hero-card{position:relative;overflow:hidden;color:#f7f2e4;border:0;
+  background:
+    radial-gradient(420px 220px at 105% -10%,rgba(243,207,124,.42),transparent 62%),
+    radial-gradient(360px 240px at -10% 120%,rgba(63,160,124,.45),transparent 60%),
+    linear-gradient(140deg,#1f6f54 0%,#175441 50%,#0f3a2d 100%);
+  box-shadow:var(--shadow-lg)}
+.hero-card::after{content:"";position:absolute;inset:0;pointer-events:none;opacity:.07;
+  background-image:repeating-linear-gradient(45deg,#fff 0 1px,transparent 1px 14px),repeating-linear-gradient(-45deg,#fff 0 1px,transparent 1px 14px);
+  -webkit-mask-image:radial-gradient(260px 200px at 100% 0%,#000,transparent 75%);mask-image:radial-gradient(260px 200px at 100% 0%,#000,transparent 75%)}
+.hero-card>*{position:relative;z-index:1}
+.hero-card .muted,.hero-card .keyhint{color:rgba(247,242,228,.72)!important}
+.hero-card b{color:#fff!important}
+.hero-card .ring .lbl span{color:rgba(247,242,228,.7)}
+.hero-card .rtrack{stroke:rgba(255,255,255,.16)}
+.hero-card .ring svg{filter:drop-shadow(0 4px 10px rgba(0,0,0,.25))}
+.hero-card .btn.big,.hero-card .btn:not(.ghost):not(.soft){background:var(--g-gold);color:#2b1d04;box-shadow:0 1px 0 rgba(255,255,255,.45) inset,0 10px 24px -10px rgba(0,0,0,.55)}
+.hero-card .btn.soft{background:rgba(255,255,255,.14);color:#fff;box-shadow:0 0 0 1px rgba(255,255,255,.22) inset}
+.hero-card .btn.ghost{color:#f3cf7c;border-color:rgba(243,207,124,.6)}
+@media(prefers-color-scheme:dark){.hero-card{background:
+    radial-gradient(420px 220px at 105% -10%,rgba(243,207,124,.28),transparent 62%),
+    radial-gradient(360px 240px at -10% 120%,rgba(63,160,124,.35),transparent 60%),
+    linear-gradient(140deg,#1b5a45 0%,#123e31 50%,#0b2820 100%)}}
+
+/* buttons */
+.btn{background:var(--g-acc);color:#fff;box-shadow:0 1px 0 rgba(255,255,255,.2) inset,0 8px 18px -10px rgba(18,63,49,.75);transition:transform .12s ease,box-shadow .18s ease,filter .18s}
+.btn:hover{transform:translateY(-1px);filter:brightness(1.06);box-shadow:0 1px 0 rgba(255,255,255,.22) inset,0 12px 22px -10px rgba(18,63,49,.8)}
+.btn:active{transform:translateY(0) scale(.985)}
+@media(prefers-color-scheme:dark){.btn{color:#0b1d16;box-shadow:0 1px 0 rgba(255,255,255,.35) inset,0 8px 20px -10px rgba(95,185,149,.55)}}
+.btn.big{border-radius:16px;letter-spacing:.005em}
+.btn.soft{background:linear-gradient(180deg,color-mix(in srgb,var(--accbg) 70%,#fff),var(--accbg));color:var(--acc);box-shadow:0 0 0 1px color-mix(in srgb,var(--acc) 18%,transparent) inset}
+@media(prefers-color-scheme:dark){.btn.soft{background:linear-gradient(180deg,#1c3a31,var(--accbg));color:var(--acc)}}
+.btn.ghost{background:transparent;box-shadow:none;color:var(--acc);border:1.5px solid color-mix(in srgb,var(--acc) 55%,transparent)}
+.btn.ghost:hover{background:color-mix(in srgb,var(--accbg) 60%,transparent);box-shadow:none}
+.btn.gold{background:var(--g-gold);color:#2b1d04;box-shadow:0 1px 0 rgba(255,255,255,.45) inset,0 8px 18px -10px rgba(150,95,10,.7)}
+
+/* inputs */
+input,select,textarea{background:var(--card-s);border-color:var(--line);border-radius:12px;transition:border-color .15s,box-shadow .15s}
+input:focus,select:focus,textarea:focus{outline:0;border-color:var(--acc-3);box-shadow:0 0 0 3px color-mix(in srgb,var(--acc-3) 22%,transparent)}
+input[type=range]{accent-color:var(--acc-2);padding:0;border:0;background:none}
+.tog input{accent-color:var(--acc-2)}
+
+/* coverage */
+.cov b{font-size:40px;font-weight:700;background:linear-gradient(120deg,var(--acc) 0%,var(--acc-3) 70%,var(--gold) 130%);-webkit-background-clip:text;background-clip:text;color:transparent}
+.meter{height:12px;background:color-mix(in srgb,var(--line) 75%,transparent);box-shadow:0 1px 2px rgba(0,0,0,.06) inset}
+.meter i{background:var(--g-meter);box-shadow:0 0 12px color-mix(in srgb,var(--acc-3) 45%,transparent)}
+.mini{background:color-mix(in srgb,var(--line) 75%,transparent)}.mini i{background:var(--g-meter)}
+
+/* feature cards */
+.feat .row{flex-wrap:nowrap;align-items:center}
+.feat .grow{min-width:0}.feat .grow:empty{display:none}.feat .row>.grow+div:not(.grow),.feat .row>button{flex:none}
+.ftile{flex:none;width:46px;height:46px;border-radius:14px;display:grid;place-items:center;font-size:26px;font-weight:700;color:#fff;background:var(--g-acc);box-shadow:0 1px 0 rgba(255,255,255,.25) inset,0 8px 16px -8px rgba(18,63,49,.7);direction:rtl}
+.ftile.gold{background:var(--g-gold);color:#2b1d04;box-shadow:0 1px 0 rgba(255,255,255,.45) inset,0 8px 16px -8px rgba(150,95,10,.7)}
+.ftile.plum{background:linear-gradient(135deg,#7b67b8,#4c3c86);box-shadow:0 1px 0 rgba(255,255,255,.25) inset,0 8px 16px -8px rgba(60,40,120,.7)}
+@media(prefers-color-scheme:dark){.ftile{color:#0b1d16}.ftile.plum{color:#fff}}
+.feat{transition:transform .18s ease,box-shadow .18s ease}
+.feat:hover{transform:translateY(-2px);box-shadow:var(--shadow-lg)}
+.gdots i{width:13px;height:13px;border-radius:4px;background:color-mix(in srgb,var(--line) 85%,transparent)}
+.gdots i.m{background:var(--g-acc)}.gdots i.a{background:var(--g-gold);box-shadow:0 0 0 3px color-mix(in srgb,var(--gold-2) 25%,transparent)}
+
+/* banner */
+.banner{background:linear-gradient(135deg,#fdf4e1 0%,#f7e5bd 100%);border:1px solid color-mix(in srgb,var(--gold) 30%,transparent);border-radius:20px;box-shadow:var(--shadow);position:relative;overflow:hidden}
+.banner::before{content:"";position:absolute;right:-40px;top:-40px;width:140px;height:140px;border-radius:50%;background:radial-gradient(circle,rgba(255,255,255,.7),transparent 70%)}
+.banner>*{position:relative}
+@media(prefers-color-scheme:dark){.banner{background:linear-gradient(135deg,#2c2516,#211b10)}.banner::before{background:radial-gradient(circle,rgba(243,207,124,.12),transparent 70%)}}
+
+/* section headings */
+.sec{display:flex;align-items:center;gap:10px;color:var(--gold);letter-spacing:.12em;margin:26px 4px 6px}
+.sec::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,color-mix(in srgb,var(--gold) 45%,transparent),transparent)}
+
+/* path */
+.unit{border-radius:14px;padding:12px 8px;margin:2px -4px;border-bottom-color:color-mix(in srgb,var(--line) 70%,transparent);transition:background .15s}
+.unit:hover{background:color-mix(in srgb,var(--accbg) 45%,transparent)}
+.unit .dot{background:var(--card-s);border-color:var(--line)}
+.unit.cur{background:linear-gradient(90deg,color-mix(in srgb,var(--accbg) 80%,transparent),transparent)}
+.unit.cur .dot{border:0;color:#fff;background:var(--g-acc);box-shadow:0 0 0 4px color-mix(in srgb,var(--acc-3) 22%,transparent),0 6px 14px -6px rgba(18,63,49,.7)}
+.unit.done .dot{border:0;background:var(--g-acc);color:#fff}
+@media(prefers-color-scheme:dark){.unit.cur .dot,.unit.done .dot{color:#0b1d16}}
+
+/* session */
+.sbar{padding:6px 0 16px}
+.prog{height:12px;background:color-mix(in srgb,var(--line) 75%,transparent);box-shadow:0 1px 2px rgba(0,0,0,.06) inset}
+.prog i{background:var(--g-meter);box-shadow:0 0 14px color-mix(in srgb,var(--acc-3) 50%,transparent);transition:width .45s cubic-bezier(.2,.7,.2,1)}
+.combo{color:var(--gold)}
+.qcard{position:relative;overflow:hidden;border-radius:26px;border:1px solid color-mix(in srgb,var(--line) 85%,transparent);padding:24px 20px;
+  background:radial-gradient(500px 180px at 50% -60px,color-mix(in srgb,var(--acc-3) 12%,transparent),transparent 70%),var(--card);
+  backdrop-filter:var(--glass);-webkit-backdrop-filter:var(--glass);box-shadow:var(--shadow-lg)}
+.qcard::before{content:"";position:absolute;left:0;right:0;top:0;height:3px;background:var(--g-meter);opacity:.85}
+.kind .k{background:linear-gradient(135deg,var(--accbg),color-mix(in srgb,var(--accbg) 50%,var(--card-s)));box-shadow:0 0 0 1px color-mix(in srgb,var(--acc) 15%,transparent) inset}
+.kind .k.g{background:linear-gradient(135deg,var(--goldbg),var(--card-s));box-shadow:0 0 0 1px color-mix(in srgb,var(--gold) 20%,transparent) inset}
+.term{text-shadow:0 1px 0 rgba(255,255,255,.4)}
+@media(prefers-color-scheme:dark){.term{text-shadow:none}}
+.opt{background:var(--card-s);border:1.5px solid var(--line);border-radius:16px;box-shadow:0 1px 2px rgba(60,45,15,.04);transition:border-color .15s,background .15s,transform .12s,box-shadow .18s}
+.opt:hover:not([disabled]){transform:translateY(-1px);border-color:color-mix(in srgb,var(--acc-3) 55%,var(--line));box-shadow:0 8px 18px -12px rgba(20,60,45,.45)}
+.opt .n{border-radius:8px;background:color-mix(in srgb,var(--line) 40%,var(--card-s));font-weight:700}
+.opt.right{border-color:var(--acc-3);background:linear-gradient(135deg,var(--accbg),var(--card-s));box-shadow:0 0 0 3px color-mix(in srgb,var(--acc-3) 18%,transparent)}
+.opt.right .n{background:var(--g-acc);color:#fff;border-color:transparent}
+.opt.wrong{border-color:var(--bad);background:linear-gradient(135deg,var(--badbg),var(--card-s))}
+.reveal{border-radius:18px;background:linear-gradient(160deg,var(--accbg),color-mix(in srgb,var(--accbg) 35%,var(--card-s)));border:1px solid color-mix(in srgb,var(--acc) 16%,transparent)}
+.reveal.bad{background:linear-gradient(160deg,var(--badbg),color-mix(in srgb,var(--badbg) 35%,var(--card-s)));border-color:color-mix(in srgb,var(--bad) 18%,transparent)}
+.reveal .g{font-family:'Frank Ruhl Libre',Georgia,serif;font-size:22px}
+.flash{border-radius:12px;background:linear-gradient(90deg,var(--accbg),transparent);border:1px solid color-mix(in srgb,var(--acc) 15%,transparent)}
+.ctx{border-radius:18px;border:1px solid color-mix(in srgb,var(--gold) 22%,var(--line));background:linear-gradient(180deg,#fffbf2 0%,#f8efdc 100%);box-shadow:0 1px 0 rgba(255,255,255,.7) inset,0 6px 16px -12px rgba(120,80,20,.35)}
+@media(prefers-color-scheme:dark){.ctx{background:linear-gradient(180deg,#1b211d 0%,#151a17 100%);box-shadow:none}}
+.tk.tg{background:linear-gradient(180deg,#fbe7b8,#f5d58c);box-shadow:0 0 0 1.5px var(--gold) inset;color:#2b1d04}
+@media(prefers-color-scheme:dark){.tk.tg{background:linear-gradient(180deg,#4a3a17,#3a2e12);color:var(--gold-2)}}
+.peek{border-radius:14px;background:var(--card-s);box-shadow:var(--shadow)}
+
+/* end */
+.end-badge{width:76px;height:76px;margin:4px auto 10px;border-radius:50%;display:grid;place-items:center;font-size:36px;font-weight:700;color:#fff;background:var(--g-acc);box-shadow:0 0 0 8px color-mix(in srgb,var(--acc-3) 14%,transparent),0 14px 30px -12px rgba(18,63,49,.8);animation:pop .5s cubic-bezier(.2,.7,.2,1.3) both}
+.end-badge.gold{background:var(--g-gold);color:#2b1d04;box-shadow:0 0 0 8px color-mix(in srgb,var(--gold-2) 20%,transparent),0 14px 30px -12px rgba(150,95,10,.8)}
+@media(prefers-color-scheme:dark){.end-badge{color:#0b1d16}}
+.end-title{font-size:28px;font-weight:700;margin:2px 0 4px}
+.end-card{background:radial-gradient(520px 220px at 50% -40px,color-mix(in srgb,var(--acc-3) 14%,transparent),transparent 70%),var(--card)}
+.stat{background:linear-gradient(180deg,var(--card-s),color-mix(in srgb,var(--line) 30%,var(--card-s)));border:1px solid color-mix(in srgb,var(--line) 80%,transparent);border-radius:16px;box-shadow:0 1px 2px rgba(60,45,15,.04)}
+.stat b{font-family:'Frank Ruhl Libre',Georgia,serif;font-size:28px;color:var(--acc)}
+
+/* sheets, toast */
+.veil{background:rgba(10,20,16,.42);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
+.sheet{background:var(--card-s);border-radius:26px 26px 0 0;box-shadow:0 -20px 50px -20px rgba(0,0,0,.35);position:relative;padding-top:26px;animation:up .28s cubic-bezier(.2,.7,.2,1) both}
+.sheet::before{content:"";position:absolute;top:9px;left:50%;width:42px;height:5px;margin-left:-21px;border-radius:9px;background:var(--line)}
+@keyframes up{from{transform:translateY(30px);opacity:.6}to{transform:none;opacity:1}}
+.toast{background:rgba(22,30,26,.88);color:#f4efe2;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-radius:14px;box-shadow:0 12px 30px -12px rgba(0,0,0,.5);border:1px solid rgba(255,255,255,.08)}
+.mv button{border-radius:14px;background:var(--card-s);transition:transform .12s,border-color .15s,box-shadow .18s}
+.mv button:hover:not([disabled]){transform:translateY(-1px);border-color:color-mix(in srgb,var(--acc-3) 55%,var(--line));box-shadow:0 8px 18px -12px rgba(20,60,45,.45)}
+.ckbar{background:var(--card);backdrop-filter:var(--glass);-webkit-backdrop-filter:var(--glass);border-radius:18px;box-shadow:var(--shadow-lg)}
+.dpeek{backdrop-filter:var(--glass);-webkit-backdrop-filter:var(--glass)}
+
+</style>
 </body>
 </html>
