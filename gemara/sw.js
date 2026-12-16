@@ -1,12 +1,12 @@
 /* Gemara Workbook service worker: installs offline, keeps itself fresh.
    Bump DATA when vocab/ctx/daf data change; index.html always updates itself. */
-var CORE='gw-core-1',DATA='gw-data-1',EXT='gw-ext-1';
+var CORE='gw-core-1',DATA='gw-data-94f4a58e58',DAF='gw-daf-1',EXT='gw-ext-1';
 self.addEventListener('install',function(e){e.waitUntil((async function(){
   var c=await caches.open(CORE);await Promise.all(['./','index.html','manifest.webmanifest','icon-192.png','icon-512.png'].map(function(u){return c.add(u).catch(function(){})}));
   var d=await caches.open(DATA);await Promise.all(['vocab.json','grammar.json','ctx.json','sugyos.json','daf/index.json'].map(function(u){return d.add(u).catch(function(){})}));
   self.skipWaiting()})())});
 self.addEventListener('activate',function(e){e.waitUntil((async function(){
-  var ks=await caches.keys();await Promise.all(ks.filter(function(k){return [CORE,DATA,EXT].indexOf(k)<0}).map(function(k){return caches.delete(k)}));
+  var ks=await caches.keys();await Promise.all(ks.filter(function(k){return [CORE,DATA,DAF,EXT].indexOf(k)<0}).map(function(k){return caches.delete(k)}));
   await self.clients.claim()})())});
 function timeout(p,ms){return new Promise(function(ok,no){var t=setTimeout(function(){no(new Error('timeout'))},ms);p.then(function(v){clearTimeout(t);ok(v)},function(x){clearTimeout(t);no(x)})})}
 async function netFirst(r,nav){var c=await caches.open(CORE);
@@ -17,5 +17,6 @@ async function cacheFirst(r,name){var c=await caches.open(name),m=await c.match(
 self.addEventListener('fetch',function(e){var r=e.request;if(r.method!=='GET')return;var u=new URL(r.url);
   if(u.origin===location.origin){var p=u.pathname;
     if(r.mode==='navigate'||/\/(index\.html)?$/.test(p)||/manifest\.webmanifest$/.test(p))e.respondWith(netFirst(r,r.mode==='navigate'));
+    else if(/\/daf\/(?!index\.json)[^/]+\.json$/.test(p))e.respondWith(cacheFirst(r,DAF));
     else if(/\.(json|png|svg)$/.test(p))e.respondWith(cacheFirst(r,DATA));
   }else if(/(^|\.)fonts\.(googleapis|gstatic)\.com$/.test(u.host))e.respondWith(cacheFirst(r,EXT))});
