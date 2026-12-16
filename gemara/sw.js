@@ -6,7 +6,7 @@ self.addEventListener('install',function(e){e.waitUntil((async function(){
   var d=await caches.open(DATA);await Promise.all(['vocab.json','grammar.json','ctx.json','sugyos.json','daf/index.json'].map(function(u){return d.add(u).catch(function(){})}));
   self.skipWaiting()})())});
 self.addEventListener('activate',function(e){e.waitUntil((async function(){
-  var ks=await caches.keys();await Promise.all(ks.filter(function(k){return [CORE,DATA,DAF,EXT].indexOf(k)<0}).map(function(k){return caches.delete(k)}));
+  var ks=await caches.keys();await Promise.all(ks.filter(function(k){return k.indexOf('gw-')===0&&[CORE,DATA,DAF,EXT].indexOf(k)<0}).map(function(k){return caches.delete(k)}));
   await self.clients.claim()})())});
 function timeout(p,ms){return new Promise(function(ok,no){var t=setTimeout(function(){no(new Error('timeout'))},ms);p.then(function(v){clearTimeout(t);ok(v)},function(x){clearTimeout(t);no(x)})})}
 async function netFirst(r,nav){var c=await caches.open(CORE);
