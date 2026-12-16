@@ -202,7 +202,7 @@ function blank(){return {v:1,t:0,newPerDay:150,cards:{},done:{},gram:{},days:{},
 var LSK='gemara-wb-v1';
 function lsLoad(){try{return JSON.parse(localStorage.getItem(LSK)||'null')}catch(e){return null}}
 function lsSave(){try{localStorage.setItem(LSK,JSON.stringify(S))}catch(e){}}
-function adopt(o){if(o&&o.v===1){S=Object.assign(blank(),JSON.parse(JSON.stringify(o)))}}
+function adopt(o){if(o&&o.v===1){S=Object.assign(blank(),JSON.parse(JSON.stringify(o)));try{gFix()}catch(e){}}}
 /* ---------- sound effects (synthesized, no files) ---------- */
 var AC=null;
 function sfx(k,n){if(S.sfx===0)return;try{if(!AC){var C=window.AudioContext||window.webkitAudioContext;if(!C)return;AC=new C()}if(AC.state==='suspended')AC.resume();
@@ -269,8 +269,13 @@ function gQuestion(k){var pool=G.filter(function(x){return x[0]===k});if(!pool.l
   shuffle(fam);var ds=[];fam.forEach(function(x){if(ds.length<3&&!ds.some(function(y){return y[3]===x[3]||y[1]===x[1]}))ds.push(x)});
   return {k:k,it:it,opts:shuffle([it].concat(ds)),rev:Math.random()<.3,fresh:!st.seen[it[2]+'|'+it[1]]}}
 function gHint(it){var s=it[0];if(s==='obj_suffix')return '';if(s==='verb_prefix'||s==='noun_prefix'||s==='suffix'||s==='noun_number')return 'base: '+it[2];return 'root '+it[2]+(GROOTS[it[2]]?' = '+GROOTS[it[2]]:'')}
+function gReady(k){var st=S.gram[k];if(!st)return false;var l=st.h.slice(-6);if(l.length<6||!l.every(function(x){return x[0]}))return false;
+  var pool=G.filter(function(x){return x[0]===k}),roots={},unseen=0;pool.forEach(function(x){roots[x[2]]=1;if(!st.seen[x[2]+'|'+x[1]])unseen++});
+  var r={},f=0;l.forEach(function(x){r[x[1]]=1;if(x[2])f++});
+  return Object.keys(r).length>=Math.min(4,Object.keys(roots).length)&&f>=Math.min(2,unseen)}
+function gFix(){if(!S||!S.gram||!G||!G.length)return;Object.keys(S.gram).forEach(function(k){var st=S.gram[k];if(st&&!st.m&&gReady(k))st.m=1})}
 function gRecord(q,ok){var st=gState(q.k);st.h.push([ok?1:0,q.it[2],q.fresh?1:0]);if(st.h.length>12)st.h.shift();st.seen[q.it[2]+'|'+q.it[1]]=1;st.n++;
-  var nowM=null;if(!st.m){var l=st.h.slice(-6);if(l.length===6&&l.every(function(x){return x[0]})){var r={},f=0;l.forEach(function(x){r[x[1]]=1;if(x[2])f++});if(Object.keys(r).length>=4&&f>=2){st.m=1;nowM=q.k}}}
+  var nowM=null;if(!st.m&&gReady(q.k)){st.m=1;nowM=q.k}
   else{var l2=st.h.slice(-2);if(l2.length===2&&!l2[0][0]&&!l2[1][0])st.m=0}return nowM}
 
 
@@ -688,7 +693,7 @@ var o=lsLoad();if(o)adopt(o);
 Promise.all([fetch('vocab.json').then(function(r){return r.json()}),fetch('grammar.json').then(function(r){return r.json()}).catch(function(){return []})]).then(function(r){
   V=r[0];G=r[1]||[];var seen={};K=V.words.map(function(w){return keyOf(w,seen)});
   if(Object.keys(S.cards).length&&!S.ob)S.ob=1;
-  render();initStore();loadCtx()}).catch(function(){$('#app').innerHTML='<div class="card"><b>The word list did not load.</b><p class="muted">Reload the page.</p></div>'});
+  gFix();render();initStore();loadCtx()}).catch(function(){$('#app').innerHTML='<div class="card"><b>The word list did not load.</b><p class="muted">Reload the page.</p></div>'});
 })();
 </script>
 <style id="theme">
