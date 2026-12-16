@@ -202,7 +202,9 @@ function blank(){return {v:1,t:0,newPerDay:150,cards:{},done:{},gram:{},days:{},
 var LSK='gemara-wb-v1';
 function lsLoad(){try{return JSON.parse(localStorage.getItem(LSK)||'null')}catch(e){return null}}
 function lsSave(){try{localStorage.setItem(LSK,JSON.stringify(S))}catch(e){}}
-function adopt(o){if(o&&o.v===1){S=Object.assign(blank(),JSON.parse(JSON.stringify(o)));try{gFix()}catch(e){}}}
+function applyTheme(){try{var m=S.theme||'auto',l=m==='light'||(m==='auto'&&matchMedia('(prefers-color-scheme: light)').matches);document.documentElement.classList.toggle('light',l)}catch(e){}}
+try{matchMedia('(prefers-color-scheme: light)').addEventListener('change',applyTheme)}catch(e){}
+function adopt(o){if(o&&o.v===1){S=Object.assign(blank(),JSON.parse(JSON.stringify(o)));try{gFix()}catch(e){}applyTheme()}}
 /* ---------- sound effects (synthesized, no files) ---------- */
 var AC=null;
 function sfx(k,n){if(S.sfx===0)return;try{if(!AC){var C=window.AudioContext||window.webkitAudioContext;if(!C)return;AC=new C()}if(AC.state==='suspended')AC.resume();
@@ -608,7 +610,7 @@ function shUnit(u){var U=V.units.filter(function(x){return x.id===u})[0],ids=uni
     h+='<div class="wl"><div class="h he">'+esc(w.t)+'</div><div class="gl">'+esc(w.g)+(w.q==='v'?' <span class="small" style="color:var(--acc)" title="Matches Jastrow">✓J</span>':'')+'</div><button class="st'+(stt==='known'?' k':'')+'" data-act="tk" data-i="'+i+'">'+stt+'</button></div>'});
   return h+'</div><p class="small muted">Tap "new" to mark a word you already know; tap "known" to put it back into lessons. ✓J = gloss matches Jastrow.</p>'}
 function shMenu(){return '<div class="row"><h2 style="flex:1">Menu</h2><button class="icon-btn" data-act="close" aria-label="Close">✕</button></div><div style="display:grid;gap:10px"><button class="btn soft" data-act="sug">Learn a sugya</button><button class="btn soft" data-act="daf">Read a daf (your words marked)</button><button class="btn soft" data-act="guide">How to read a daf (guide)</button><button class="btn soft" data-act="ck">Daf checkpoint</button><button class="btn soft" data-act="settings">Settings and backup</button></div><p class="small muted" style="margin-top:14px">'+(syncState==='saved'?'Progress is saved to your account and syncs across devices.':syncState==='err'?'Could not reach your account; progress is kept in this browser.':'Progress is saved in this browser.')+'</p>'}
-function shSettings(){return '<div class="row"><h2 style="flex:1">Settings</h2><button class="icon-btn" data-act="close" aria-label="Close">✕</button></div><label for="npd">New words per day: <b id="npdv">'+(S.newPerDay||150)+'</b></label><input id="npd" type="range" min="25" max="300" step="25" value="'+(S.newPerDay||150)+'" data-set="npd"><p class="small muted">100 ≈ 1¼ h a day once reviews build · 150 ≈ 1½–2 h · 200+ ≈ 2½ h+. Above 250 the reviews snowball.</p><label class="tog"><input type="checkbox" data-set="sfx"'+(S.sfx!==0?' checked':'')+'><span>Sound effects<br><span class="small muted">Short tones for right, wrong, and finishing a round.</span></span></label><label>How words are practiced</label><label class="tog"><input type="checkbox" data-set="ctx"'+(S.ctxMode!=='bare'?' checked':'')+'><span>Show new words and reviews inside real Gemara lines<br><span class="small muted">Off = the bare word only. Words without a good line always show bare.</span></span></label><label class="tog"><input type="checkbox" data-set="read"'+(!S.noRead?' checked':'')+'><span>Mix in reading cards<br><span class="small muted">Every 8 cards: a real line made mostly of words you know. Tap what you don\'t know.</span></span></label><label>Backup</label><div class="row"><button class="btn sm" data-act="copybk">Copy backup</button><button class="btn sm" data-act="dlbk">Download backup</button><label class="btn sm ghost" style="cursor:pointer">Restore from file<input type="file" id="rbf" accept=".txt,.json" style="display:none"></label></div><label for="rb">Restore (paste a backup)</label><textarea id="rb" rows="2"></textarea><div class="row" style="margin-top:8px"><button class="btn sm ghost" data-act="restore">Restore</button></div><label>Danger zone</label><button class="btn sm ghost" style="color:var(--bad);border-color:var(--bad)" data-act="reset">'+(sheet.confirm?'Tap again to erase all progress':'Reset all progress')+'</button>'}
+function shSettings(){return '<div class="row"><h2 style="flex:1">Settings</h2><button class="icon-btn" data-act="close" aria-label="Close">✕</button></div><label for="npd">New words per day: <b id="npdv">'+(S.newPerDay||150)+'</b></label><input id="npd" type="range" min="25" max="300" step="25" value="'+(S.newPerDay||150)+'" data-set="npd"><p class="small muted">100 ≈ 1¼ h a day once reviews build · 150 ≈ 1½–2 h · 200+ ≈ 2½ h+. Above 250 the reviews snowball.</p><label class="tog"><input type="checkbox" data-set="sfx"'+(S.sfx!==0?' checked':'')+'><span>Sound effects<br><span class="small muted">Short tones for right, wrong, and finishing a round.</span></span></label><label>Appearance</label><div class="seg3">'+['auto','light','dark'].map(function(v){return '<button data-act="theme" data-v="'+v+'" class="'+((S.theme||'auto')===v?'on':'')+'">'+v.charAt(0).toUpperCase()+v.slice(1)+'</button>'}).join('')+'</div><label>How words are practiced</label><label class="tog"><input type="checkbox" data-set="ctx"'+(S.ctxMode!=='bare'?' checked':'')+'><span>Show new words and reviews inside real Gemara lines<br><span class="small muted">Off = the bare word only. Words without a good line always show bare.</span></span></label><label class="tog"><input type="checkbox" data-set="read"'+(!S.noRead?' checked':'')+'><span>Mix in reading cards<br><span class="small muted">Every 8 cards: a real line made mostly of words you know. Tap what you don\'t know.</span></span></label><label>Backup</label><div class="row"><button class="btn sm" data-act="copybk">Copy backup</button><button class="btn sm" data-act="dlbk">Download backup</button><label class="btn sm ghost" style="cursor:pointer">Restore from file<input type="file" id="rbf" accept=".txt,.json" style="display:none"></label></div><label for="rb">Restore (paste a backup)</label><textarea id="rb" rows="2"></textarea><div class="row" style="margin-top:8px"><button class="btn sm ghost" data-act="restore">Restore</button></div><label>Danger zone</label><button class="btn sm ghost" style="color:var(--bad);border-color:var(--bad)" data-act="reset">'+(sheet.confirm?'Tap again to erase all progress':'Reset all progress')+'</button>'}
 function shGuide(){var moves=[['Quote the Mishnah','מתני׳ · תנן'],['Quote a beraisa','תניא · תנו רבנן'],['Ask the reason or source','מאי טעמא · מנלן · מנא הני מילי'],['Ask what the case is','היכי דמי · במאי עסקינן'],['Challenge from a source','מתיב · איתיביה · מיתיבי · תא שמע · והתניא'],['Two sources clash','רמי · לא קשיא (הא…הא)'],['Limit the case','לא צריכא · מוקי לה · הכא במאי עסקינן'],['Distinguish','שאני · בשלמא · אלא מעתה'],['Second answer','איבעית אימא · אי נמי'],['Proof','שמע מינה · מסייע ליה · תניא נמי הכי'],['Unresolved / ruling','תיקו · הלכתא · קיימא לן']];
   return '<div class="row"><h2 style="flex:1">How to read a daf</h2><button class="icon-btn" data-act="close" aria-label="Close">✕</button></div><ol class="small"><li><b>Find the speakers.</b> Mark every אמר, תנן, תניא, מתיב, א״ל. Each new speaker is a new move.</li><li><b>Name the move</b> from its marker word (table below).</li><li><b>Find the verb first</b>, read its prefix and ending (your grammar patterns), then its subject.</li><li><b>Read to the end of the thought</b> (question, answer, or challenge) before translating.</li><li><b>Rashi:</b> find the opening words (ד״ה), then פירוש / כלומר / ה״ק.</li><li><b>Tosafos:</b> whom is he questioning, with what source? Then look for וי״ל for the answer.</li><li><b>Say the sugya back in one sentence.</b></li></ol><table><tr><th>Move</th><th style="text-align:right">Marker words</th></tr>'+moves.map(function(m){return '<tr><td>'+m[0]+'</td><td class="he">'+m[1]+'</td></tr>'}).join('')+'</table><p class="small muted">Page layout: Gemara center, Rashi on the inner column, Tosafos on the outer. Margins: Ein Mishpat and Mesoras HaShas (cross-references), Hagahos HaBach and HaGra (text corrections), Gilyon HaShas (notes).</p>'}
 
@@ -669,6 +671,7 @@ document.addEventListener('click',function(e){var b=e.target.closest('[data-act]
   else if(a==='copymiss')copy(Object.keys(S.misses).join('\n'),'Copied. Paste it to Claude.');
   else if(a==='copybk'){copy(JSON.stringify(S),'Backup copied');var bt=$('#bkt');if(!bt){bt=document.createElement('textarea');bt.id='bkt';bt.rows=3;bt.readOnly=true;bt.style.cssText='width:100%;margin-top:8px';var r=b.closest('.row');r.parentNode.insertBefore(bt,r.nextSibling)}bt.value=JSON.stringify(S);bt.focus();bt.select()}
   else if(a==='dlbk')dlBackup();
+  else if(a==='theme'){S.theme=b.getAttribute('data-v');applyTheme();touch();renderSheet()}
   else if(a==='restore'){try{var o=JSON.parse($('#rb').value);if(o&&o.v===1){adopt(o);S.t=Date.now();lsSave();flush();sheet=null;render();toast('Restored')}else toast('Not a valid backup')}catch(x){toast('Not a valid backup')}}
   else if(a==='reset'){if(!sheet.confirm){sheet.confirm=1;renderSheet()}else{var keep=S.newPerDay;S=blank();S.newPerDay=keep;S.ob=1;touch();sheet=null;render();toast('Progress erased')}}
 });
@@ -689,7 +692,7 @@ document.addEventListener('keydown',function(e){if(view==='sug'&&SUG&&!SUG.loadi
 
 /* ---------- boot ---------- */
 try{if(location.hash==='#dbg')window.__dbg=function(){return {S:S,SES:SES,V:V,K:K,distractors:distractors,gclash:gclash,CTX:CTX,cur:cur,toks:toks}}}catch(e){}
-var o=lsLoad();if(o)adopt(o);
+var o=lsLoad();if(o)adopt(o);applyTheme();
 Promise.all([fetch('vocab.json').then(function(r){return r.json()}),fetch('grammar.json').then(function(r){return r.json()}).catch(function(){return []})]).then(function(r){
   V=r[0];G=r[1]||[];var seen={};K=V.words.map(function(w){return keyOf(w,seen)});
   if(Object.keys(S.cards).length&&!S.ob)S.ob=1;
@@ -931,6 +934,62 @@ body:has(.hero-card){background:linear-gradient(180deg,rgba(23,19,16,0) 0px,rgba
 .sheet .btn.soft:hover{transform:translateX(3px);filter:none;border-color:var(--gold)}
 .sheet .btn.soft:hover::before{border-color:rgba(224,183,92,.4)}
 .sheet .btn.soft:hover::after{transform:translateX(4px)}
+/* ===== Light mode ===== */
+html.light{color-scheme:light;
+  --bg:#f3ece0;--card:#fffaf1;--card-s:#fffdf8;--ink:#2a1f17;--muted:#7a6d60;--line:#e2d6c2;
+  --acc:#8c2530;--acc-2:#a3303c;--acc-3:#b08436;--accbg:rgba(140,37,48,.08);
+  --gold:#9a6b1c;--gold-2:#b5852f;--goldbg:#f6e8c6;--bad:#a3271c;--badbg:#f8dfd8;
+  --m-gold-d:linear-gradient(180deg,#c99634 0%,#8a5f17 100%);
+  --leather-grey:linear-gradient(160deg,#fffdf8 0%,#fbf5ea 60%,#f5ecdc 100%);
+  --frame:rgba(176,132,54,.42);--frame-hi:rgba(176,132,54,.9);
+  --shadow:0 1px 0 rgba(255,255,255,.9) inset,0 1px 2px rgba(90,60,20,.08),0 14px 30px -16px rgba(90,60,20,.35);
+  --shadow-lg:0 1px 0 rgba(255,255,255,.9) inset,0 2px 6px rgba(90,60,20,.10),0 24px 46px -20px rgba(90,60,20,.5)}
+html.light,html.light body{background-color:#f3ece0}
+html.light body{background:linear-gradient(180deg,rgba(243,236,224,.86) 0px,rgba(243,236,224,.94) 150px,#f3ece0 260px),var(--shelf) repeat-x 0 0/auto 260px,#f3ece0}
+html.light body:has(.hero-card){background:linear-gradient(180deg,#f3ece0 0px,rgba(243,236,224,.0) 64px),linear-gradient(180deg,rgba(243,236,224,0) 0px,rgba(243,236,224,0) 200px,rgba(243,236,224,.6) 240px,#f3ece0 330px),var(--shelf) repeat-x 0 0/auto 260px,radial-gradient(900px 520px at 50% 300px,rgba(224,160,80,.10),transparent 70%),#f3ece0}
+html.light body::after{background:radial-gradient(1200px 800px at 50% 40%,transparent 50%,rgba(120,80,30,.12) 100%)}
+html.light .top,html.light .sbar{background:linear-gradient(180deg,rgba(255,250,241,.92),rgba(250,243,230,.96));border-color:rgba(176,132,54,.45);box-shadow:0 10px 28px -14px rgba(40,20,5,.7)}
+html.light .brand b,html.light .cov b,html.light .stat b{background:var(--m-gold-d);-webkit-background-clip:text;background-clip:text;color:transparent}
+html.light .card,html.light .qcard,html.light .sheet{border-color:#dccfb6}
+html.light .icon-btn{color:#6b5f52;border-color:#d4c6ae}
+html.light .icon-btn:hover{color:var(--gold);border-color:var(--gold)}
+html.light input,html.light select,html.light textarea{background:#fffdf8;border-color:#d9ccb5}
+html.light .meter,html.light .prog,html.light .mini{background:#e8dfcd;box-shadow:0 1px 2px rgba(90,60,20,.15) inset}
+html.light .meter i,html.light .prog i,html.light .mini i{box-shadow:0 0 10px rgba(201,150,52,.35)}
+html.light .gdots i{background:#e3d8c4;box-shadow:none}
+html.light .gdots i.m{background:var(--m-gold-d)}html.light .unit.done .dot{background:var(--m-gold-d);color:#fff}html.light .gdots i.a{background:var(--leather-red)}
+html.light .banner{background:linear-gradient(150deg,#fbf1dc,#f3e2bd);border-color:#dcc595}
+html.light .banner::before{border-color:rgba(154,107,28,.45)}
+html.light .unit{border-bottom-color:rgba(90,60,20,.08)}
+html.light .unit .dot{background:#fffaf0;border-color:#d4c6ae}
+html.light .unit.cur{background:linear-gradient(90deg,rgba(140,37,48,.10),transparent)}
+html.light .unit.done .dot{color:#3a2408}
+html.light .kind .k.r{background:#f3ead9;color:#6b5f52;border-color:#d9ccb5}
+html.light .term{text-shadow:none}
+html.light .opt,html.light .mv button{background:#fffdf8;border-color:#e2d6c2;box-shadow:0 1px 2px rgba(90,60,20,.06)}
+html.light .opt:hover:not([disabled]){background:linear-gradient(90deg,#fff8ea,#fffdf8);box-shadow:0 10px 20px -14px rgba(90,60,20,.6),0 0 0 3px rgba(176,132,54,.14)}
+html.light .mv button:hover:not([disabled]){box-shadow:0 10px 20px -14px rgba(90,60,20,.6),0 0 0 3px rgba(176,132,54,.14)}
+html.light .opt .n,html.light .mv button .n{background:#f3ead9;border-color:#d9ccb5;color:#6b5f52}
+html.light .opt.right{background:linear-gradient(90deg,rgba(224,183,92,.28),rgba(224,183,92,.08))}
+html.light .opt.wrong{background:linear-gradient(90deg,rgba(140,37,48,.14),rgba(140,37,48,.04))}
+html.light .mv button.right{background:rgba(224,183,92,.25)}html.light .mv button.wrong{background:rgba(140,37,48,.12)}html.light .mv button.close{background:rgba(150,155,165,.15);border-color:#8e949c}
+html.light .flash{background:linear-gradient(90deg,#fbf1dc,#fffaf1);border-color:rgba(176,132,54,.45)}
+html.light .flash b{color:var(--acc)!important}
+html.light .stat{background:#fffdf8;border-color:#e2d6c2}
+html.light .end-badge{box-shadow:0 0 0 6px #fffaf1,0 0 0 7.5px rgba(176,132,54,.6),0 16px 30px -12px rgba(90,60,20,.6)}
+html.light .sheet .btn.soft{background:linear-gradient(180deg,#fffdf8,#f8f0e2);border-color:#e2d6c2}
+html.light .wl{border-bottom-color:rgba(90,60,20,.08)}
+html.light td,html.light th{border-bottom-color:rgba(90,60,20,.1)}
+html.light .st{background:#f3ead9;border-color:#d9ccb5}
+html.light .veil{background:rgba(60,40,20,.35)}
+html.light .chip{background:#fffaf1;border-color:#e2d6c2}
+html.light .ctx,html.light .reveal{box-shadow:inset 0 0 30px rgba(140,100,40,.14),0 6px 16px -12px rgba(90,60,20,.5)}
+html.light .hero-card{--ink:#efe6d3;--muted:rgba(239,230,211,.72);color:#efe6d3;border-color:#5a141b}
+html.light .card:has(.dafmount),html.light .card:has(.amud),html.light .card:has(.seg),html.light .card:has(.smap){border-color:#c9b183}
+.seg3{display:inline-flex;border:1px solid var(--line);border-radius:12px;overflow:hidden;margin-top:4px}
+.seg3 button{background:transparent;border:0;padding:8px 16px;font-weight:600;color:var(--muted);cursor:pointer;transition:background .15s,color .15s}
+.seg3 button+button{border-left:1px solid var(--line)}
+.seg3 button.on{background:var(--m-gold);color:#2a1a0a}
 </style>
 <script>(function(){if(matchMedia('(hover:none)').matches)return;document.addEventListener('pointermove',function(e){var c=e.target.closest&&e.target.closest('.card,.qcard');if(!c)return;var r=c.getBoundingClientRect();c.style.setProperty('--mx',(e.clientX-r.left)+'px');c.style.setProperty('--my',(e.clientY-r.top)+'px')},{passive:true})})()</script>
 </body>
