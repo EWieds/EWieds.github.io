@@ -199,6 +199,18 @@ var LSK='gemara-wb-v1';
 function lsLoad(){try{return JSON.parse(localStorage.getItem(LSK)||'null')}catch(e){return null}}
 function lsSave(){try{localStorage.setItem(LSK,JSON.stringify(S))}catch(e){}}
 function adopt(o){if(o&&o.v===1){S=Object.assign(blank(),JSON.parse(JSON.stringify(o)))}}
+/* ---------- sound effects (synthesized, no files) ---------- */
+var AC=null;
+function sfx(k,n){if(S.sfx===0)return;try{if(!AC){var C=window.AudioContext||window.webkitAudioContext;if(!C)return;AC=new C()}if(AC.state==='suspended')AC.resume();
+  var t0=AC.currentTime+.01;function tn(f,d,w,v,at,ty){var o=AC.createOscillator(),g=AC.createGain();o.type=ty||'sine';o.frequency.setValueAtTime(f,t0+at);o.connect(g);g.connect(AC.destination);g.gain.setValueAtTime(0,t0+at);g.gain.linearRampToValueAtTime(v,t0+at+.012);g.gain.exponentialRampToValueAtTime(.0001,t0+at+d);o.start(t0+at);o.stop(t0+at+d+.05)}
+  var st=Math.pow(2,Math.min(n||0,6)/12);
+  if(k==='ok'){tn(659*st,.14,0,.13,0);tn(880*st,.2,0,.13,.07)}
+  else if(k==='bad'){tn(220,.22,0,.15,0,'triangle');tn(165,.28,0,.13,.08,'triangle')}
+  else if(k==='flip')tn(1100,.05,0,.06,0,'triangle');
+  else if(k==='master'){[1047,1319,1568,2093].forEach(function(f,i){tn(f,.5,0,.1,i*.1)})}
+  else if(k==='round'){[523,659,784].forEach(function(f,i){tn(f,.3,0,.12,i*.11)})}
+  else if(k==='goal'){[523,659,784,1047,1319].forEach(function(f,i){tn(f,.45,0,.12,i*.12)})}
+}catch(e){}}
 function touch(){S.t=Date.now();lsSave();clearTimeout(tm);tm=setTimeout(flush,800)}
 async function flush(){if(!ref||!loaded)return;if(saving){pend=true;return}saving=true;try{await ref.set(JSON.parse(JSON.stringify(S)));syncState='saved'}catch(e){syncState='err'}saving=false;if(pend){pend=false;flush()}}
 async function initStore(){if(typeof claude==='undefined'||!claude||!claude.use)return;try{var user=await claude.use('user'),db=await claude.use('db'),id=user?await user.id():null;if(!db||!id)return;ref=db.doc('data/users/'+id+'/state');var snap=await ref.get();loaded=true;
@@ -339,7 +351,7 @@ function vSugEnd(){var r=SUG.res,mv=r.filter(function(x){return x.mv}).length,fo
   h+='<div class="card fade"><b>Say it back</b><p class="small muted">Before you look: explain the whole sugya out loud in 3–4 sentences. What\'s the question, what are the answers, where does it end up? Then check against the outline.</p>'+(SUG.showall?sugMap(SUG.s.L.length,true):'<button class="btn soft" data-act="sugall">Show the outline</button>')+'</div>';
   h+='<div style="display:grid;gap:10px"><button class="btn big" data-act="sug">Another sugya</button><button class="btn ghost" data-act="home">Back to path</button></div>';return h}
 function sugMove(k){if(!SUG||SUG.ph!=='move')return;var l=SUG.s.L[SUG.i],ok=k===l[2],cl=!ok&&(CLOSE[l[2]]||[]).indexOf(k)>=0;SUG.res[SUG.i]={pick:k,mv:ok,close:cl};SUG.ph='say';render()}
-function sugRate(ok){SUG.res[SUG.i].ok=ok;SUG.i++;SUG.wbw=false;PEEK=null;if(SUG.i>=SUG.s.L.length){SUG.ph='end';S.sug=S.sug||{done:{},n:0,mv:0,mvN:0};S.sug.done[SUG.id]=1;S.sug.n++;S.sug.mv+=SUG.res.filter(function(x){return x.mv}).length;S.sug.mvN+=SUG.res.length;var dr=dayRec();dr.sug=(dr.sug||0)+1;touch()}else SUG.ph='move';render();window.scrollTo(0,0)}
+function sugRate(ok){sfx(ok?'ok':'bad');SUG.res[SUG.i].ok=ok;SUG.i++;SUG.wbw=false;PEEK=null;if(SUG.i>=SUG.s.L.length){SUG.ph='end';S.sug=S.sug||{done:{},n:0,mv:0,mvN:0};S.sug.done[SUG.id]=1;S.sug.n++;S.sug.mv+=SUG.res.filter(function(x){return x.mv}).length;S.sug.mvN+=SUG.res.length;var dr=dayRec();dr.sug=(dr.sug||0)+1;touch()}else SUG.ph='move';render();window.scrollTo(0,0)}
 
 /* ---------- rounds ---------- */
 var STOPW={the:1,a:1,an:1,to:1,of:1,it:1,is:1,that:1,and:1,or:1,be:1,in:1,on:1,for:1,with:1,by:1,as:1,at:1,from:1,he:1,she:1,his:1,her:1,its:1,they:1,them:1,their:1,we:1,you:1,one:1,who:1,which:1,this:1,also:1,not:1,no:1,was:1,are:1,were:1,will:1,has:1,have:1,had:1,do:1,does:1,did:1,aram:1,heb:1,lit:1,pl:1,sg:1,m:1,f:1,etc:1,so:1,if:1,but:1,up:1,out:1,into:1,something:1,someone:1};
@@ -367,8 +379,8 @@ function startRound(extra){var q=buildRound(extra);if(!q.length){toast('Nothing 
 function cur(){return SES&&SES.q[SES.i]}
 function advance(){SES.i++;SES.opts=null;SES.ans=null;SES.flip=false;PEEK=null;if(SES.i>=SES.q.length)endRound();else render()}
 function requeue(item){item=Object.assign({},item);delete item.seg;SES.q.splice(Math.min(SES.q.length,SES.i+8),0,item)}
-function bump(ok){if(ok){SES.combo++;SES.best=Math.max(SES.best,SES.combo)}else SES.combo=0}
-function endRound(){var sec=Math.round((Date.now()-SES.t0)/1000);dayRec().sec+=sec;dayRec().rounds=(dayRec().rounds||0)+1;SES.sec=sec;SES.cov1=coverage();touch();view='end';render();if(goalPct()>=1&&!SES.cel){SES.cel=1;confetti()}}
+function bump(ok){if(ok){SES.combo++;SES.best=Math.max(SES.best,SES.combo);sfx('ok',SES.combo-1)}else{SES.combo=0;sfx('bad')}}
+function endRound(){var sec=Math.round((Date.now()-SES.t0)/1000);dayRec().sec+=sec;dayRec().rounds=(dayRec().rounds||0)+1;SES.sec=sec;SES.cov1=coverage();touch();view='end';render();if(goalPct()>=1&&!SES.cel){SES.cel=1;sfx('goal');confetti()}else sfx('round')}
 
 /* new word */
 function ansNew(oi){var it=cur(),i=it.i;if(SES.ans!=null)return;var t=today(),dr=dayRec(),w=V.words[i];
@@ -378,14 +390,14 @@ function ansNew(oi){var it=cur(),i=it.i;if(SES.ans!=null)return;var t=today(),dr
   else if(oi===-1){SES.shown[i]=1;requeue({t:'new',i:i});bump(false)}
   else{SES.missed[i]=(SES.missed[i]||0)+1;requeue({t:'new',i:i});bump(false)}
   render()}
-function knowNew(){var i=cur().i,t=today(),dr=dayRec();setCard(i,[3,t+4,1,0]);dr.n++;dr.r++;dr.ok++;SES.st.nw++;SES.st.known++;touch();SES.flash={t:V.words[i].t,g:V.words[i].g};advance()}
+function knowNew(){sfx('ok');var i=cur().i,t=today(),dr=dayRec();setCard(i,[3,t+4,1,0]);dr.n++;dr.r++;dr.ok++;SES.st.nw++;SES.st.known++;touch();SES.flash={t:V.words[i].t,g:V.words[i].g};advance()}
 /* review */
 function rateRev(ok){var i=cur().i,t=today(),dr=dayRec(),c=card(i).slice();c[2]++;dr.r++;SES.st.rev++;
   if(ok){c[0]=Math.min(7,c[0]+1);c[1]=t+INT[c[0]];dr.ok++;SES.st.revOk++}else{c[0]=0;c[1]=t+1;c[3]++;requeue({t:'again',i:i})}
   setCard(i,c);bump(ok);touch();advance()}
 function rateAgain(ok){if(!ok)requeue({t:'again',i:cur().i});bump(ok);advance()}
 /* grammar */
-function ansGram(n){var q=cur().q;if(SES.ans!=null)return;var o=q.opts[n];SES.ans=o;var ok=o===q.it;SES.st.gram++;if(ok)SES.st.gramOk++;dayRec().g++;var m=gRecord(q,ok);if(m)SES.newM.push(m);SES.justM=m;bump(ok);touch();render()}
+function ansGram(n){var q=cur().q;if(SES.ans!=null)return;var o=q.opts[n];SES.ans=o;var ok=o===q.it;SES.st.gram++;if(ok)SES.st.gramOk++;dayRec().g++;var m=gRecord(q,ok);if(m)SES.newM.push(m);SES.justM=m;bump(ok);if(m)setTimeout(function(){sfx('master')},260);touch();render()}
 
 /* ---------- views ---------- */
 function goalPct(){var dr=S.days[today()];if(!dr)return 0;var goal=(dr.due0||0)+(S.newPerDay||150);if(!goal)return 1;var done=(dr.r||0);return Math.min(1,done/goal)}
@@ -587,7 +599,7 @@ function shUnit(u){var U=V.units.filter(function(x){return x.id===u})[0],ids=uni
     h+='<div class="wl"><div class="h he">'+esc(w.t)+'</div><div class="gl">'+esc(w.g)+(w.q==='v'?' <span class="small" style="color:var(--acc)" title="Matches Jastrow">✓J</span>':'')+'</div><button class="st'+(stt==='known'?' k':'')+'" data-act="tk" data-i="'+i+'">'+stt+'</button></div>'});
   return h+'</div><p class="small muted">Tap "new" to mark a word you already know; tap "known" to put it back into lessons. ✓J = gloss matches Jastrow.</p>'}
 function shMenu(){return '<div class="row"><h2 style="flex:1">Menu</h2><button class="icon-btn" data-act="close" aria-label="Close">✕</button></div><div style="display:grid;gap:10px"><button class="btn soft" data-act="sug">Learn a sugya</button><button class="btn soft" data-act="daf">Read a daf (your words marked)</button><button class="btn soft" data-act="guide">How to read a daf (guide)</button><button class="btn soft" data-act="ck">Daf checkpoint</button><button class="btn soft" data-act="settings">Settings and backup</button></div><p class="small muted" style="margin-top:14px">'+(syncState==='saved'?'Progress is saved to your account and syncs across devices.':syncState==='err'?'Could not reach your account; progress is kept in this browser.':'Progress is saved in this browser.')+'</p>'}
-function shSettings(){return '<div class="row"><h2 style="flex:1">Settings</h2><button class="icon-btn" data-act="close" aria-label="Close">✕</button></div><label for="npd">New words per day: <b id="npdv">'+(S.newPerDay||150)+'</b></label><input id="npd" type="range" min="25" max="300" step="25" value="'+(S.newPerDay||150)+'" data-set="npd"><p class="small muted">100 ≈ 1¼ h a day once reviews build · 150 ≈ 1½–2 h · 200+ ≈ 2½ h+. Above 250 the reviews snowball.</p><label>How words are practiced</label><label class="tog"><input type="checkbox" data-set="ctx"'+(S.ctxMode!=='bare'?' checked':'')+'><span>Show new words and reviews inside real Gemara lines<br><span class="small muted">Off = the bare word only. Words without a good line always show bare.</span></span></label><label class="tog"><input type="checkbox" data-set="read"'+(!S.noRead?' checked':'')+'><span>Mix in reading cards<br><span class="small muted">Every 8 cards: a real line made mostly of words you know. Tap what you don\'t know.</span></span></label><label>Backup</label><div class="row"><button class="btn sm" data-act="copybk">Copy backup</button><button class="btn sm" data-act="dlbk">Download backup</button><label class="btn sm ghost" style="cursor:pointer">Restore from file<input type="file" id="rbf" accept=".txt,.json" style="display:none"></label></div><label for="rb">Restore (paste a backup)</label><textarea id="rb" rows="2"></textarea><div class="row" style="margin-top:8px"><button class="btn sm ghost" data-act="restore">Restore</button></div><label>Danger zone</label><button class="btn sm ghost" style="color:var(--bad);border-color:var(--bad)" data-act="reset">'+(sheet.confirm?'Tap again to erase all progress':'Reset all progress')+'</button>'}
+function shSettings(){return '<div class="row"><h2 style="flex:1">Settings</h2><button class="icon-btn" data-act="close" aria-label="Close">✕</button></div><label for="npd">New words per day: <b id="npdv">'+(S.newPerDay||150)+'</b></label><input id="npd" type="range" min="25" max="300" step="25" value="'+(S.newPerDay||150)+'" data-set="npd"><p class="small muted">100 ≈ 1¼ h a day once reviews build · 150 ≈ 1½–2 h · 200+ ≈ 2½ h+. Above 250 the reviews snowball.</p><label class="tog"><input type="checkbox" data-set="sfx"'+(S.sfx!==0?' checked':'')+'><span>Sound effects<br><span class="small muted">Short tones for right, wrong, and finishing a round.</span></span></label><label>How words are practiced</label><label class="tog"><input type="checkbox" data-set="ctx"'+(S.ctxMode!=='bare'?' checked':'')+'><span>Show new words and reviews inside real Gemara lines<br><span class="small muted">Off = the bare word only. Words without a good line always show bare.</span></span></label><label class="tog"><input type="checkbox" data-set="read"'+(!S.noRead?' checked':'')+'><span>Mix in reading cards<br><span class="small muted">Every 8 cards: a real line made mostly of words you know. Tap what you don\'t know.</span></span></label><label>Backup</label><div class="row"><button class="btn sm" data-act="copybk">Copy backup</button><button class="btn sm" data-act="dlbk">Download backup</button><label class="btn sm ghost" style="cursor:pointer">Restore from file<input type="file" id="rbf" accept=".txt,.json" style="display:none"></label></div><label for="rb">Restore (paste a backup)</label><textarea id="rb" rows="2"></textarea><div class="row" style="margin-top:8px"><button class="btn sm ghost" data-act="restore">Restore</button></div><label>Danger zone</label><button class="btn sm ghost" style="color:var(--bad);border-color:var(--bad)" data-act="reset">'+(sheet.confirm?'Tap again to erase all progress':'Reset all progress')+'</button>'}
 function shGuide(){var moves=[['Quote the Mishnah','מתני׳ · תנן'],['Quote a beraisa','תניא · תנו רבנן'],['Ask the reason or source','מאי טעמא · מנלן · מנא הני מילי'],['Ask what the case is','היכי דמי · במאי עסקינן'],['Challenge from a source','מתיב · איתיביה · מיתיבי · תא שמע · והתניא'],['Two sources clash','רמי · לא קשיא (הא…הא)'],['Limit the case','לא צריכא · מוקי לה · הכא במאי עסקינן'],['Distinguish','שאני · בשלמא · אלא מעתה'],['Second answer','איבעית אימא · אי נמי'],['Proof','שמע מינה · מסייע ליה · תניא נמי הכי'],['Unresolved / ruling','תיקו · הלכתא · קיימא לן']];
   return '<div class="row"><h2 style="flex:1">How to read a daf</h2><button class="icon-btn" data-act="close" aria-label="Close">✕</button></div><ol class="small"><li><b>Find the speakers.</b> Mark every אמר, תנן, תניא, מתיב, א״ל. Each new speaker is a new move.</li><li><b>Name the move</b> from its marker word (table below).</li><li><b>Find the verb first</b>, read its prefix and ending (your grammar patterns), then its subject.</li><li><b>Read to the end of the thought</b> (question, answer, or challenge) before translating.</li><li><b>Rashi:</b> find the opening words (ד״ה), then פירוש / כלומר / ה״ק.</li><li><b>Tosafos:</b> whom is he questioning, with what source? Then look for וי״ל for the answer.</li><li><b>Say the sugya back in one sentence.</b></li></ol><table><tr><th>Move</th><th style="text-align:right">Marker words</th></tr>'+moves.map(function(m){return '<tr><td>'+m[0]+'</td><td class="he">'+m[1]+'</td></tr>'}).join('')+'</table><p class="small muted">Page layout: Gemara center, Rashi on the inner column, Tosafos on the outer. Margins: Ein Mishpat and Mesoras HaShas (cross-references), Hagahos HaBach and HaGra (text corrections), Gilyon HaShas (notes).</p>'}
 
@@ -611,7 +623,7 @@ document.addEventListener('click',function(e){var b=e.target.closest('[data-act]
   else if(a==='nans')ansNew(+b.getAttribute('data-n'));
   else if(a==='know')knowNew();
   else if(a==='next')advance();
-  else if(a==='flip'){SES.flip=true;render()}
+  else if(a==='flip'){sfx('flip');SES.flip=true;render()}
   else if(a==='peek')doPeek(b);
   else if(a==='sug'){sheet=null;renderSheet();startSug()}
   else if(a==='sugmv')sugMove(b.getAttribute('data-k'));
@@ -657,7 +669,7 @@ document.addEventListener('input',function(e){var t=e.target;if(t.getAttribute('
 document.addEventListener('change',function(e){var t=e.target,k=t.getAttribute('data-ck');if(k&&CK){CK[k]=t.value}
   var cp=t.getAttribute('data-ckp');if(cp&&CK){CK.kind='known';if(cp==='m'){var M=DAFIDX.filter(function(z){return z[0]===t.value})[0];ckLoad(M[0],M[2][1]||M[2][0])}else ckLoad(CK.name,t.value)}
   var r=t.getAttribute('data-rd');if(r&&RD){if(r==='m'){RD.m=+t.value;var dd=DAFIDX[RD.m][2].indexOf('2a');RD.d=Math.max(0,dd)}else RD.d=+t.value;RD.tr={};PEEK=null;render();window.scrollTo(0,0)}
-  var sx=t.getAttribute('data-set');if(sx==='ctx'){S.ctxMode=t.checked?'ctx':'bare';touch()}if(sx==='read'){S.noRead=t.checked?0:1;touch()}if(sx==='rdrt'){S.rdrt=t.checked?1:0;touch();PEEK=null;render()}if(sx==='cksq'&&CK){CK.sq=t.checked?1:0;render()}});
+  var sx=t.getAttribute('data-set');if(sx==='ctx'){S.ctxMode=t.checked?'ctx':'bare';touch()}if(sx==='read'){S.noRead=t.checked?0:1;touch()}if(sx==='sfx'){S.sfx=t.checked?1:0;touch();if(t.checked)sfx('ok')}if(sx==='rdrt'){S.rdrt=t.checked?1:0;touch();PEEK=null;render()}if(sx==='cksq'&&CK){CK.sq=t.checked?1:0;render()}});
 document.addEventListener('keydown',function(e){if(view==='sug'&&SUG&&!SUG.loading&&!sheet&&!/^(INPUT|TEXTAREA|SELECT)$/.test((e.target||{}).tagName)){var k0=e.key;if(SUG.ph==='move'&&/^[1-8]$/.test(k0)){sugMove(MOVES[+k0-1][0]);e.preventDefault()}else if(SUG.ph==='say'&&(k0===' '||k0==='Enter')){SUG.ph='shown';render();e.preventDefault()}else if(SUG.ph==='shown'&&(k0==='1'||k0==='2')){sugRate(k0==='2');e.preventDefault()}return}
   if(view!=='ses'||!SES||sheet||/^(INPUT|TEXTAREA|SELECT)$/.test((e.target||{}).tagName))return;var it=cur();if(!it)return;var k=e.key,done=true;
   if(it.t==='new'){if(SES.ans==null){if(/^[1-4]$/.test(k)&&SES.opts&&SES.opts[+k-1]!=null)ansNew(SES.opts[+k-1]);else if(k==='0')ansNew(-1);else if(k==='5')knowNew();else done=false}else if(k===' '||k==='Enter')advance();else done=false}
