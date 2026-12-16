@@ -11,8 +11,8 @@ import { loadProfile, saveProfile, recordGame, recordSeasonEvent, saveSeason, lo
 import { loadCloudSave, cloudStore, setCloudErrorHandler, setBeforeHide, isSignedIn } from "./cloud.js";
 import { Hud } from "./ui/hud.js";
 import { deleteLogos, uploadedLogoOf } from "./logo-upload.js";
-import { loadLogoImage } from "./render/logos.js";
-import { teamFromPick, lookOfPick, teamsClash, cleanOnlineTeam } from "./custom-teams.js";
+import { loadLogoImage, BUILTIN_LOGO_URLS } from "./render/logos.js";
+import { teamFromPick, lookOfPick, teamsClash, cleanOnlineTeam, clubTeam } from "./custom-teams.js";
 import { Screens } from "./ui/screens.js";
 import { h, toast } from "./ui/dom.js";
 import { svg } from "./ui/icons.js";
@@ -62,6 +62,20 @@ class App {
     window.addEventListener("keydown", wake);
     window.addEventListener("resize", () => this.renderer.resize());
     document.addEventListener("visibilitychange", () => { if (document.hidden && this.mode === "game" && !this.paused && !this.online) this.pause(); });
+    // Closing or leaving the page: leave the online room right away, so a host's empty
+    // room is deleted and the other player is told at once (not 10 minutes later).
+    window.addEventListener("pagehide", () => {
+      if (!this.room) return;
+      if (this.online) this.room.send({ t: "bye" });
+      this.leaveOnline();
+    });
+    // clubs' picture logos: menus that show them are redrawn once they've loaded
+    for (const url of BUILTIN_LOGO_URLS) loadLogoImage(url).then((ok) => {
+      if (!ok) return;
+      if (["quick", "seasonNew", "hub"].includes(this.screens.cur)) this.screens.show(this.screens.cur);
+      // the stadium behind the menus was built before the picture was ready
+      if (this.mode === "menu" && this.match?.teams.some((t) => t.def.id === "TWI")) this.startAttract();
+    });
     this.startAttract();
     this.screens.show("main");
     this.tick = this.tick.bind(this);
@@ -110,6 +124,8 @@ class App {
       postseason: cfg.mode === "season" && !!cfg.playoff,
       // online: both teams are played by people
       humans: !!cfg.online, seed: cfg.seed,
+      // Be a Pro: the one player the user plays as
+      pro: cfg.pro || null,
     });
     if (this.online) {
       Object.assign(this.online, { presses: new Set(), click: false, sentAt: 0, sentKey: "", sendAt: 0, pendingEv: [], statsKey: "", statsAt: 0, remote: null, remoteAt: 0, remotePresses: new Set(), remoteClick: false, rtt: null, pingAt: 0, lagQ: [], lagLast: null, remoteN: 0, guestDelay: null, n: 0, lastMsg: null, frameAt: 0 });
@@ -145,7 +161,7 @@ class App {
     }
     if (cfg.mode === "season") this.saveLive();
     const T = this.match.teams;
-    this.hud.banner({ text: `${T[1].def.name} at ${T[0].def.name}`, sub: `${cfg.mode === "season" ? (cfg.playoff ? "Playoffs" : S.weekLabel(this.league)) : cfg.mode === "tutorial" ? "Tutorial" : cfg.mode === "online" ? `Online vs ${this.room?.opponentName || "Guest"}` : "Quick Game"} · ${cfg.weather === "clear" ? "Clear skies" : cfg.weather} · ${cfg.time}`, kind: "info", dur: 3 });
+    this.hud.banner({ text: `${T[1].def.name} at ${T[0].def.name}`, sub: `${cfg.mode === "season" ? (cfg.playoff ? "Playoffs" : S.weekLabel(this.league)) : cfg.mode === "tutorial" ? "Tutorial" : cfg.mode === "online" ? `Online vs ${this.room?.opponentName || "Guest"}` : cfg.mode === "pro" ? `Be a Pro${this.match.proPlayer() ? ": #" + this.match.proPlayer().num + " " + this.match.proPlayer().first + " " + this.match.proPlayer().last : ""}` : "Quick Game"} · ${cfg.weather === "clear" ? "Clear skies" : cfg.weather} · ${cfg.time}`, kind: "info", dur: 3 });
     // Picking up in the middle of a play: start paused so the player can get ready.
     if (midPlay) this.pause();
   }
@@ -178,7 +194,8 @@ class App {
     const c = this.gameCfg;
     if (!c) return;
     // fresh copies of the teams so energy and injuries reset
-    const fresh = (t) => { const d = TEAMS.find((x) => x.id === t.id); return d ? makeTeam(d) : t; };
+    const fresh = (t) => { const d = TEAMS.find((x) => x.id === t.id); return d ? (c.mode === "quick" ? clubTeam(d.id, this.league || loadSeason()) : makeTeam(d)) : t; };
+    if (c.build) { this.startMatch({ ...c, ...c.build() }); return; }
     this.startMatch({ ...c, home: fresh(c.home), away: fresh(c.away) });
   }
 
@@ -351,6 +368,9 @@ class App {
       if (!subtitle) subtitle = `${S.teamName(L, L.userTeam)} · ${S.recordOf(L, L.userTeam)}`;
     } else if (cfg.mode === "online") {
       subtitle = `Online game vs ${this.room?.opponentName || "Guest"}`;
+    } else if (cfg.mode === "pro") {
+      const p = m.proPlayer();
+      subtitle = p ? `Be a Pro · ${p.pos} #${p.num} ${p.first} ${p.last}` : "Be a Pro";
     } else {
       subtitle = "Quick Game";
     }
@@ -374,6 +394,7 @@ class App {
     this.startAttract();
     if (cfg?.mode === "season" && this.league) this.screens.show("hub");
     else if (cfg?.mode === "tutorial") this.screens.show("tutorial");
+    else if (cfg?.mode === "pro") this.screens.show("pro");
     else this.screens.show("main");
   }
 
@@ -521,7 +542,7 @@ class App {
     else if (m.phase === "coinchoice" && m.coinWinner === u) want = "choice";
     else if (m.phase === "coinchoice" && two) want = "choicewait";
     else if (m.phase === "playcall") { const need = m.needsUserCall(); if (need) want = `pc-${need}`; }
-    else if (m.phase === "pat" && m.patTeam === u) want = "pat";
+    else if (m.phase === "pat" && m.patTeam === u && m.userCalls(u)) want = "pat";
     else if (m.phase === "halftime") want = "half";
     if (want === this.prompt) return;
     const opp = this.room?.opponentName || "your opponent";
@@ -619,6 +640,8 @@ class App {
         case "coin": if (loud) toast(`It's ${e.result}! ${m.teams[e.winner].def.city} ${m.teams[e.winner].def.name} win the toss.`); break;
         case "fair": if (loud) toast("Fair catch signaled."); break;
         case "move": if (e.kind === "hit") A.hit(0.5); break;
+        case "xf": if (loud) { toast(e.text, e.on ? (e.team === user ? "good" : "bad") : "info", 4200); if (e.on) A.crowd(0.6); } break;
+        case "recall": if (loud) toast("Timeout: back to the huddle. Both teams can call a new play."); break;
         default: break;
       }
     }
