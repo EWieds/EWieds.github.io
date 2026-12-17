@@ -397,11 +397,12 @@ var SUFX=['ייהו','ינהו','יכון','ינן','יתו','יתא','נהו','
 function morph(n){if(!n||n.length<4)return -1;for(var c=0;c<CPFX.length;c++){var cp=CPFX[c];if(n.indexOf(cp)!==0)continue;var r=n.slice(cp.length);
   for(var v=0;v<VPFX.length;v++){var vp=VPFX[v];if(r.indexOf(vp)!==0)continue;var r2=r.slice(vp.length);
     for(var x=0;x<SUFX.length;x++){var sx=SUFX[x];if(!vp&&!sx)continue;if(sx&&r2.slice(-sx.length)!==sx)continue;var b=sx?r2.slice(0,-sx.length):r2;if(b.length<3)continue;
-      if(b in FORM)return FORM[b];if((b+'א') in FORM)return FORM[b+'א'];if((b+'י') in FORM)return FORM[b+'י']}}}return -1}
+      var cs=[b,b+'א',b+'י'];for(var ci=0;ci<cs.length;ci++){if((cs[ci] in FORM)&&mok(FORM[cs[ci]],vp))return FORM[cs[ci]]}}}}return -1}
+function mok(i,vp){var p=V.words[i].pos||'';return vp?p.indexOf('verb')>=0:(p.indexOf('name')<0&&p.indexOf('prep')<0&&p.indexOf('number')<0&&p.indexOf('demonst')<0&&p.indexOf('pron')<0)}
 var GEM={'א':1,'ב':2,'ג':3,'ד':4,'ה':5,'ו':6,'ז':7,'ח':8,'ט':9,'י':10,'כ':20,'ך':20,'ל':30,'מ':40,'ם':40,'נ':50,'ן':50,'ס':60,'ע':70,'פ':80,'ף':80,'צ':90,'ץ':90,'ק':100,'ר':200,'ש':300,'ת':400};
 function numVal(n){var x=n.replace(/[״׳]/g,'');if(!x||x.length>4||!/^ת{0,2}[קרש]?(טו|טז|[יכלמנסעפצ]?[א-ט]?)$/.test(x))return 0;var v=0;for(var i=0;i<x.length;i++)v+=GEM[x[i]]||0;return v}
 function glossOf(n){if(!n)return null;var G2=V.gloss;if(G2){if(G2[n])return G2[n];for(var i=1;i<=2;i++){var b=n.slice(i);if(b.length>=3&&/^[ודהבלמשכ]+$/.test(n.slice(0,i))&&G2[b])return G2[b]}}var v=numVal(n);return v?'the number '+v+' (a daf, chapter or verse reference)':null}
-function toks(heb){if(TOKC[heb])return TOKC[heb];if(!FORM)buildForms();var a=heb.split(/\s+/).filter(Boolean).map(function(r){var n=normTok(r),w=lookTok(n),inf=0;if(w<0&&n){w=morph(n);if(w>=0)inf=1}var o={r:r,n:n,w:w,inf:inf};if(w<0&&n){var gg=glossOf(n);if(!gg&&/^[\(\[]?[א-ת״׳"']{1,6}[:,\-][א-ת״׳"'\-:]{1,10}[\)\]]?[:.,]?$/.test(r))gg='a chapter and verse reference';if(gg)o.gl=gg}return o});
+function toks(heb){if(TOKC[heb])return TOKC[heb];if(!FORM)buildForms();var a=heb.split(/\s+/).filter(Boolean).map(function(r){var n=normTok(r),w=lookTok(n),inf=0;if(w<0&&n&&!glossOf(n)){w=morph(n);if(w>=0)inf=1}var o={r:r,n:n,w:w,inf:inf};if(w<0&&n){var gg=glossOf(n);if(!gg&&/^[\(\[]?[א-ת״׳"']{1,6}[:,\-][א-ת״׳"'\-:]{1,10}[\)\]]?[:.,]?$/.test(r))gg='a chapter and verse reference';if(gg)o.gl=gg}return o});
   PHR.forEach(function(p){var pt=p[0],L=pt.length;for(var x=0;x+L<=a.length;x++){var m=true;for(var y=0;y<L;y++){var n=a[x+y].n;if(!(n===pt[y]||(y===0&&n.slice(1)===pt[0])))m=false}if(m){for(var y2=0;y2<L;y2++)a[x+y2].p=p[1]}}});
   if(Object.keys(TOKC).length>3000)TOKC={};TOKC[heb]=a;return a}
 function enHtml(s){return esc(s).replace(/&lt;(\/?)b&gt;/g,'<$1b>')}
