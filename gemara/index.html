@@ -723,7 +723,7 @@ function dafChart(){var rows=S.dafs.map(function(x,i){return {i:i,k:x.kind,g:x.g
 /* ---------- sheets ---------- */
 function renderSheet(){var old=$('.veil');if(old)old.remove();if(!sheet)return;var v=document.createElement('div');v.className='veil';v.innerHTML='<div class="sheet" role="dialog" aria-modal="true">'+(sheet.t==='unit'?shUnit(sheet.u):sheet.t==='menu'?shMenu():sheet.t==='guide'?shGuide():shSettings())+'</div>';document.body.appendChild(v)}
 function shUnit(u){var U=V.units.filter(function(x){return x.id===u})[0],ids=unitWords(u);
-  var h='<div class="row"><h2 style="flex:1">'+esc(U.title)+'</h2><button class="icon-btn" data-act="close" aria-label="Close">✕</button></div><p class="small muted">'+esc(U.goal)+'</p><div class="row"><button class="btn sm soft" data-act="knowall" data-u="'+u+'">Mark the untouched ones known</button></div><div style="margin-top:8px">';
+  var h='<div class="row"><h2 style="flex:1">'+esc(U.title)+'</h2><button class="icon-btn" data-act="close" aria-label="Close">✕</button></div><p class="small muted">'+esc(U.goal)+'</p><div class="row"><button class="btn sm soft" data-act="knowall" data-u="'+u+'">Mark the untouched ones known</button><button class="btn sm soft" data-act="unknowall" data-u="'+u+'">Undo: set known ones back to new</button></div><div style="margin-top:8px">';
   ids.forEach(function(i){var w=V.words[i],c=card(i),stt=!c?'new':c[0]>=6&&c[2]<=1?'known':c[0]>=1?'learned':'learning';
     h+='<div class="wl"><div class="h he">'+esc(w.t)+'</div><div class="gl">'+esc(w.g)+(w.q==='v'?' <span class="small" style="color:var(--acc)" title="Matches Jastrow">✓J</span>':'')+'</div><button class="st'+(stt==='known'?' k':'')+'" data-act="tk" data-i="'+i+'">'+stt+'</button></div>'});
   return h+'</div><p class="small muted">Tap "new" to mark a word you already know; tap "known" to put it back into lessons. ✓J = gloss matches Jastrow.</p>'}
@@ -784,6 +784,7 @@ document.addEventListener('click',function(e){var b=e.target.closest('[data-act]
   else if(a==='settings'){sheet={t:'settings'};renderSheet()}
   else if(a==='unit'){sheet={t:'unit',u:+b.getAttribute('data-u')};renderSheet()}
   else if(a==='tk'){var i=+b.getAttribute('data-i'),c=card(i);if(c&&c[0]>=6&&c[2]<=1){delete S.cards[K[i]]}else if(!c){setCard(i,[6,today()+60,1,0])}else{toast('Already in your reviews');return}touch();renderSheet()}
+  else if(a==='unknowall'){unitWords(+b.getAttribute('data-u')).forEach(function(i){var c=card(i);if(c&&c[0]>=6&&c[2]<=1)delete S.cards[K[i]]});touch();renderSheet();render();toast('Set back to new')}
   else if(a==='knowall'){unitWords(+b.getAttribute('data-u')).forEach(function(i){if(!card(i))setCard(i,[6,today()+60,1,0])});touch();renderSheet();render()}
   else if(a==='ck'){sheet=null;renderSheet();PEEK=null;newCk('random')}
   else if(a==='ckw'){var key=b.getAttribute('data-key');if(CK.ms[key])delete CK.ms[key];else CK.ms[key]=1;b.classList.toggle('ms');var bar=$('.ckbar');if(bar){var c=ckCount(),t2=c.g[0]+c.r[0]+c.t[0],m2=c.g[1]+c.r[1]+c.t[1];bar.querySelector('span').innerHTML='<span class="n">'+m2+'</span> missed of <span class="n">'+t2+'</span> words';bar.querySelector('.small.muted').textContent='Gemara '+c.g[1]+'/'+c.g[0]+' · Rashi '+c.r[1]+'/'+c.r[0]+' · Tosafos '+c.t[1]+'/'+c.t[0]}}
