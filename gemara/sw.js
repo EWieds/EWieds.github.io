@@ -1,6 +1,6 @@
 /* Gemara Workbook service worker: installs offline, keeps itself fresh.
    Bump DATA when vocab/ctx/daf data change; index.html always updates itself. */
-var CORE='gw-core-1',DATA='gw-data-12dc59304c',DAF='gw-daf-1',EXT='gw-ext-1';
+var CORE='gw-core-1',DATA='gw-data-b88fd4ade0',DAF='gw-daf-1',EXT='gw-ext-1';
 self.addEventListener('install',function(e){e.waitUntil((async function(){
   var c=await caches.open(CORE);await Promise.all(['./','index.html','manifest.webmanifest','icon-192.png','icon-512.png'].map(function(u){return c.add(u).catch(function(){})}));
   var d=await caches.open(DATA);await Promise.all(['vocab.json','grammar.json','ctx.json','sugyos.json','daf/index.json'].map(function(u){return d.add(u).catch(function(){})}));
