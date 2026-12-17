@@ -397,11 +397,12 @@ var SUFX=['ייהו','ינהו','יכון','ינן','יתו','יתא','נהו','
 function amorph(n){if(!n||n.length<4)return -1;for(var c=0;c<CPFX.length;c++){var cp=CPFX[c];if(n.indexOf(cp)!==0)continue;var r=n.slice(cp.length);
   for(var v=0;v<VPFX.length;v++){var vp=VPFX[v];if(r.indexOf(vp)!==0)continue;var r2=r.slice(vp.length);
     for(var x=0;x<SUFX.length;x++){var sx=SUFX[x];if(!vp&&!sx)continue;if(sx&&r2.slice(-sx.length)!==sx)continue;var b=sx?r2.slice(0,-sx.length):r2;if(b.length<3)continue;
-      if(b in FORM)return FORM[b];if((b+'א') in FORM)return FORM[b+'א'];if((b+'י') in FORM)return FORM[b+'י']}}}return -1}
+      var cs=[b,b+'א',b+'י'];for(var ci=0;ci<cs.length;ci++){if((cs[ci] in FORM)&&mok(FORM[cs[ci]],vp))return FORM[cs[ci]]}}}}return -1}
+function mok(i,vp){var p=V.words[i].pos||'';return vp?p.indexOf('verb')>=0:(p.indexOf('name')<0&&p.indexOf('prep')<0&&p.indexOf('number')<0&&p.indexOf('demonst')<0&&p.indexOf('pron')<0)}
 var GEM={'א':1,'ב':2,'ג':3,'ד':4,'ה':5,'ו':6,'ז':7,'ח':8,'ט':9,'י':10,'כ':20,'ך':20,'ל':30,'מ':40,'ם':40,'נ':50,'ן':50,'ס':60,'ע':70,'פ':80,'ף':80,'צ':90,'ץ':90,'ק':100,'ר':200,'ש':300,'ת':400};
 function numVal(n){var x=n.replace(/[״׳]/g,'');if(!x||x.length>4||!/^ת{0,2}[קרש]?(טו|טז|[יכלמנסעפצ]?[א-ט]?)$/.test(x))return 0;var v=0;for(var i=0;i<x.length;i++)v+=GEM[x[i]]||0;return v}
 function glossOf(n){if(!n)return null;var G2=V.gloss;if(G2){if(G2[n])return G2[n];for(var i=1;i<=2;i++){var b=n.slice(i);if(b.length>=3&&/^[ודהבלמשכ]+$/.test(n.slice(0,i))&&G2[b])return G2[b]}}var v=numVal(n);return v?'the number '+v+' (a daf, chapter or verse reference)':null}
-function toks(heb){if(TOKC[heb])return TOKC[heb];if(!FORM)buildForms();var a=heb.split(/\s+/).filter(Boolean).map(function(r){var n=normTok(r),w=lookTok(n),inf=0;if(w<0&&n){w=morph(n);if(w>=0)inf=1}var o={r:r,n:n,w:w,inf:inf};if(w<0&&n){var gg=glossOf(n);if(!gg&&/^[\(\[]?[א-ת״׳"']{1,6}[:,\-][א-ת״׳"'\-:]{1,10}[\)\]]?[:.,]?$/.test(r))gg='a chapter and verse reference';if(gg)o.gl=gg}return o});
+function toks(heb){if(TOKC[heb])return TOKC[heb];if(!FORM)buildForms();var a=heb.split(/\s+/).filter(Boolean).map(function(r){var n=normTok(r),w=lookTok(n),inf=0;if(w<0&&n&&!glossOf(n)){w=morph(n);if(w>=0)inf=1}var o={r:r,n:n,w:w,inf:inf};if(w<0&&n){var gg=glossOf(n);if(!gg&&/^[\(\[]?[א-ת״׳"']{1,6}[:,\-][א-ת״׳"'\-:]{1,10}[\)\]]?[:.,]?$/.test(r))gg='a chapter and verse reference';if(gg)o.gl=gg}return o});
   PHR.forEach(function(p){var pt=p[0],L=pt.length;for(var x=0;x+L<=a.length;x++){var m=true;for(var y=0;y<L;y++){var n=a[x+y].n;if(!(n===pt[y]||(y===0&&n.slice(1)===pt[0])))m=false}if(m){for(var y2=0;y2<L;y2++)a[x+y2].p=p[1]}}});
   if(Object.keys(TOKC).length>3000)TOKC={};TOKC[heb]=a;return a}
 function enHtml(s){return esc(s).replace(/&lt;(\/?)b&gt;/g,'<$1b>')}
@@ -722,7 +723,7 @@ function dafChart(){var rows=S.dafs.map(function(x,i){return {i:i,k:x.kind,g:x.g
 /* ---------- sheets ---------- */
 function renderSheet(){var old=$('.veil');if(old)old.remove();if(!sheet)return;var v=document.createElement('div');v.className='veil';v.innerHTML='<div class="sheet" role="dialog" aria-modal="true">'+(sheet.t==='unit'?shUnit(sheet.u):sheet.t==='menu'?shMenu():sheet.t==='guide'?shGuide():shSettings())+'</div>';document.body.appendChild(v)}
 function shUnit(u){var U=V.units.filter(function(x){return x.id===u})[0],ids=unitWords(u);
-  var h='<div class="row"><h2 style="flex:1">'+esc(U.title)+'</h2><button class="icon-btn" data-act="close" aria-label="Close">✕</button></div><p class="small muted">'+esc(U.goal)+'</p><div class="row"><button class="btn sm soft" data-act="knowall" data-u="'+u+'">Mark the untouched ones known</button></div><div style="margin-top:8px">';
+  var h='<div class="row"><h2 style="flex:1">'+esc(U.title)+'</h2><button class="icon-btn" data-act="close" aria-label="Close">✕</button></div><p class="small muted">'+esc(U.goal)+'</p><div class="row"><button class="btn sm soft" data-act="knowall" data-u="'+u+'">Mark the untouched ones known</button><button class="btn sm soft" data-act="unknowall" data-u="'+u+'">Undo: set known ones back to new</button></div><div style="margin-top:8px">';
   ids.forEach(function(i){var w=V.words[i],c=card(i),stt=!c?'new':c[0]>=6&&c[2]<=1?'known':c[0]>=1?'learned':'learning';
     h+='<div class="wl"><div class="h he">'+esc(w.t)+'</div><div class="gl">'+esc(w.g)+(w.q==='v'?' <span class="small" style="color:var(--acc)" title="Matches Jastrow">✓J</span>':'')+'</div><button class="st'+(stt==='known'?' k':'')+'" data-act="tk" data-i="'+i+'">'+stt+'</button></div>'});
   return h+'</div><p class="small muted">Tap "new" to mark a word you already know; tap "known" to put it back into lessons.</p>'}
@@ -783,6 +784,7 @@ document.addEventListener('click',function(e){var b=e.target.closest('[data-act]
   else if(a==='settings'){sheet={t:'settings'};renderSheet()}
   else if(a==='unit'){sheet={t:'unit',u:+b.getAttribute('data-u')};renderSheet()}
   else if(a==='tk'){var i=+b.getAttribute('data-i'),c=card(i);if(c&&c[0]>=6&&c[2]<=1){delete S.cards[K[i]]}else if(!c){setCard(i,[6,today()+60,1,0])}else{toast('Already in your reviews');return}touch();renderSheet()}
+  else if(a==='unknowall'){unitWords(+b.getAttribute('data-u')).forEach(function(i){var c=card(i);if(c&&c[0]>=6&&c[2]<=1)delete S.cards[K[i]]});touch();renderSheet();render();toast('Set back to new')}
   else if(a==='knowall'){unitWords(+b.getAttribute('data-u')).forEach(function(i){if(!card(i))setCard(i,[6,today()+60,1,0])});touch();renderSheet();render()}
   else if(a==='ck'){sheet=null;renderSheet();PEEK=null;newCk('random')}
   else if(a==='ckw'){var key=b.getAttribute('data-key');if(CK.ms[key])delete CK.ms[key];else CK.ms[key]=1;b.classList.toggle('ms');var bar=$('.ckbar');if(bar){var c=ckCount(),t2=c.g[0]+c.r[0]+c.t[0],m2=c.g[1]+c.r[1]+c.t[1];bar.querySelector('span').innerHTML='<span class="n">'+m2+'</span> missed of <span class="n">'+t2+'</span> words';bar.querySelector('.small.muted').textContent='Chumash '+c.g[1]+'/'+c.g[0]+' · Rashi '+c.r[1]+'/'+c.r[0]+' · Onkelos '+c.t[1]+'/'+c.t[0]}}
